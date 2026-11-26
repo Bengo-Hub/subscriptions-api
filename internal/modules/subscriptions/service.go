@@ -82,6 +82,10 @@ type CreateInput struct {
 	TermsVersion    string    `json:"terms_version,omitempty"`
 	TermsAccepted   bool      `json:"terms_accepted,omitempty"`
 	TermsAcceptedBy uuid.UUID `json:"terms_accepted_by,omitempty"`
+	// SignupTrial is set by the handler, never from the body: auth-api's own sign-up trial, which
+	// charges nothing. It needs no terms acceptance; none is recorded, and the terms are asked
+	// before any paid plan (every new tenant was left with no plan from 2026-06-20 to 2026-11-25).
+	SignupTrial bool `json:"-"`
 }
 
 // ChangePlanInput defines the payload for upgrading or downgrading.
@@ -508,7 +512,7 @@ func (s *Service) CreateSubscription(ctx context.Context, in CreateInput) (*Subs
 
 	// Subscription T&C must be accepted by the tenant before a self-serve subscription is
 	// created. (Platform-owner admin assignment goes through a separate path and is exempt.)
-	if !in.TermsAccepted || in.TermsVersion == "" {
+	if !in.SignupTrial && (!in.TermsAccepted || in.TermsVersion == "") {
 		return nil, ErrTermsNotAccepted
 	}
 
@@ -629,9 +633,11 @@ func (s *Service) CreateSubscription(ctx context.Context, in CreateInput) (*Subs
 	}
 
 	// Record the T&C acceptance captured above (audit trail of version + who + when).
-	create.SetTermsVersion(in.TermsVersion).SetTermsAcceptedAt(now)
-	if in.TermsAcceptedBy != uuid.Nil {
-		create.SetTermsAcceptedBy(in.TermsAcceptedBy)
+	if in.TermsAccepted && in.TermsVersion != "" {
+		create.SetTermsVersion(in.TermsVersion).SetTermsAcceptedAt(now)
+		if in.TermsAcceptedBy != uuid.Nil {
+			create.SetTermsAcceptedBy(in.TermsAcceptedBy)
+		}
 	}
 	// New subscriptions start active for dormancy purposes.
 	create.SetLastActivityAt(now)

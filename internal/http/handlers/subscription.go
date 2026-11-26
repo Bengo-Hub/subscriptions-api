@@ -161,6 +161,10 @@ func (h *SubscriptionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A service caller (auth-api at sign-up) starting a trial charges nothing: no terms needed.
+	if claims, ok := authclient.ClaimsFromContext(ctx); ok && claims.IsService && in.TrialDays > 0 {
+		in.SignupTrial = true
+	}
 	// Stamp the accepting user from the JWT when the client didn't supply one.
 	if in.TermsAcceptedBy == uuid.Nil {
 		if claims, ok := authclient.ClaimsFromContext(ctx); ok {
