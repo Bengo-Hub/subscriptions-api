@@ -174,6 +174,13 @@ func (h *SubscriptionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// A tenant that already has a subscription is asking for another plan: an add-on, a main plan
+	// change, or nothing new (see subscriptions.PurchaseAddOn).
+	if exists, xerr := h.service.HasSubscription(ctx, in.TenantID); xerr == nil && exists {
+		h.purchaseAddOn(w, r, in)
+		return
+	}
+
 	sub, err := h.service.CreateSubscription(ctx, in)
 	if err != nil {
 		if subscriptions.IsExemptErr(err) {
@@ -182,6 +189,10 @@ func (h *SubscriptionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, subscriptions.ErrTermsNotAccepted) {
 			h.respondWithError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if ce, ok := subscriptions.AsConflictError(err); ok {
+			h.respondWithJSON(w, http.StatusConflict, map[string]any{"error": ce.Message, "reason": ce.Reason})
 			return
 		}
 		h.log.Error("failed to create subscription", zap.Error(err))
@@ -980,6 +991,10 @@ func (h *SubscriptionHandler) ExtendTrial(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	// Add-ons on trial end with the main trial.
+	if serr := h.service.SyncAddOnsWithMainNow(ctx, updated); serr != nil {
+		h.log.Warn("extend trial: add-on trials not moved", zap.String("tenant_id", tenantIDStr), zap.Error(serr))
+	}
 	h.log.Info("trial extended by admin", zap.String("tenant_id", tenantIDStr), zap.Time("trial_ends_at", newTrialEnd))
 	h.respondWithJSON(w, http.StatusOK, map[string]any{
 		"status":        "extended",

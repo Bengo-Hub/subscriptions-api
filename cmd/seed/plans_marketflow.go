@@ -170,6 +170,38 @@ var marketflowTiers = []marketflowTier{
 		desc: fmt.Sprintf("For agencies and businesses with several brands: no limits, white label, your own domain and a dedicated account manager, with %d AI credits a month and 300 free chat turns a day. Buy more credits any time.", mfAICreditsBusiness)},
 }
 
+// marketflowStarterCode is the free MarketFlow tier that every commerce family includes: PowerSuite
+// (every family, every tier, monthly and one-time), Treasury and ERP (owner, 27 November 2026), so
+// those tenants get MarketFlow in their token (active_service_tags) without buying it.
+const marketflowStarterCode = "MARKETFLOW_STARTER"
+
+// marketflowStarterTier is the tier number of MARKETFLOW_STARTER in marketflowTiers.
+func marketflowStarterTier() int {
+	for _, t := range marketflowTiers {
+		if t.code == marketflowStarterCode {
+			return t.tier
+		}
+	}
+	return 1
+}
+
+// marketflowStarterFeatures are MARKETFLOW_STARTER's feature codes, read from the same builder the
+// MarketFlow seed uses, so the commerce families stay in step when Starter changes.
+func marketflowStarterFeatures() []string {
+	return marketflowPlanFeatures(marketflowStarterTier())
+}
+
+// withMarketflowStarter adds the Starter feature codes to a commerce plan's features.
+func withMarketflowStarter(features []string) []string {
+	return unionFeatures(features, marketflowStarterFeatures())
+}
+
+// withMarketflowStarterLimits gives a commerce plan the Starter limits it does not set itself; the
+// plan's own value wins where it has one (its tiers are at least Starter's).
+func withMarketflowStarterLimits(limits map[string]any) map[string]any {
+	return mergeLimits(marketflowPlanLimits(marketflowStarterTier()), limits)
+}
+
 // seedMarketflowPlans upserts the five monthly standalone MarketFlow plans.
 func seedMarketflowPlans(ctx context.Context, tx *ent.Tx) error {
 	now := time.Now()

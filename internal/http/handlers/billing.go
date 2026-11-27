@@ -124,6 +124,16 @@ func (h *BillingHandler) GetBilling(w http.ResponseWriter, r *http.Request) {
 		}
 		billing["amount"] = effectivePrice
 		billing["nextAmount"] = nextAmount
+		// Add-ons billed with the next renewal, kept apart from nextAmount (the plan alone).
+		var addOnsTotal float64
+		if lines, aerr := subscriptions.AddOnRenewalLines(ctx, h.client, sub); aerr == nil {
+			for _, l := range lines {
+				addOnsTotal += l.Total
+			}
+		} else {
+			h.log.Warn("billing: add-on lines failed", zap.Error(aerr))
+		}
+		billing["planAddOnsAmount"] = addOnsTotal
 		billing["currency"] = sub.Edges.Plan.Currency
 		billing["planType"] = string(sub.Edges.Plan.PlanType)
 		// Resolve billing scenario so the UI can hide renewal/auto-renew for

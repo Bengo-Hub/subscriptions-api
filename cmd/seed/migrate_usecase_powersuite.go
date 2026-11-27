@@ -42,9 +42,9 @@ func stripAnyPrefix(s string, prefixes ...string) string {
 //     family picked from the subscriber tenant's use_case (hospitality→HOSP,
 //     retail→DUKA, pharmacy→DAWA; unknown→HOSP). _ONE_TIME maps to the family's
 //     _ONE_TIME license; _YEARLY subscribers keep billing_cycle=ANNUAL on the sub row.
-//   - POS_DEVICE_{1,5,10}(_YEARLY): family tier 1/2/3 by seat count.
-//   - POS_LICENSE_PER_DEVICE → family BASIC_ONE_TIME; POS_LICENSE_COMPLETE and the
-//     POS_{HOSP,DUKA,DAWA}_LICENSE tier-11 rows → family GOLD_ONE_TIME.
+//   - POS_DEVICE_*, POS_LICENSE_*, POS_{HOSP,DUKA,DAWA}_LICENSE and the standalone ORDERING_* /
+//     INVENTORY_* rows: no successor any more (removed 27 November 2026, none in production); a
+//     stray row is deleted when nobody is on it and kept otherwise.
 //   - Legacy flat ERP_ONE_TIME (150k) → ERP_GROWTH_ONE_TIME (same price point).
 //   - Every remaining *_YEARLY row platform-wide → the same code minus "_YEARLY"
 //     (subscriber keeps billing_cycle=ANNUAL); ISP_* yearly rows → ISP_BILLING_STARTER
@@ -91,7 +91,7 @@ func migrateUseCasePowerSuite(ctx context.Context, tx *ent.Tx) error {
 		}
 	}
 
-	tierSeg := map[string]string{"STARTER": "BASIC", "GROWTH": "PRO", "PROFESSIONAL": "GOLD", "1": "BASIC", "5": "PRO", "10": "GOLD"}
+	tierSeg := map[string]string{"STARTER": "BASIC", "GROWTH": "PRO", "PROFESSIONAL": "GOLD"}
 
 	// successorCode resolves the successor plan code for one subscription on a doomed plan.
 	// Empty string = unresolvable.
@@ -112,41 +112,28 @@ func migrateUseCasePowerSuite(ctx context.Context, tx *ent.Tx) error {
 				code += "_ONE_TIME"
 			}
 			return code
-		case strings.HasPrefix(base, "POS_DEVICE_"):
-			seg := tierSeg[strings.TrimPrefix(base, "POS_DEVICE_")]
-			if seg == "" {
-				return ""
-			}
-			return fmt.Sprintf("POWERSUITE_%s_%s", familyForTenant(tenantID), seg)
-		case strings.HasPrefix(base, "ORDERING_") || strings.HasPrefix(base, "INVENTORY_") ||
-			strings.HasPrefix(base, "LOGISTICS_") || strings.HasPrefix(base, "PROJECTS_") ||
+		case strings.HasPrefix(base, "LOGISTICS_") || strings.HasPrefix(base, "PROJECTS_") ||
 			(strings.HasPrefix(base, "MARKETFLOW_") && !strings.HasPrefix(base, "MARKETFLOW_AI_CREDITS_")):
-			// Standalone single-module plans: no real tenant runs ordering/inventory/treasury
-			// (2026-09-11) or logistics/marketflow/projects (2026-09-11) without the rest of the
-			// suite, and PowerSuite/ERP already cover 100% of their catalog — same-tier family
-			// row by tenant use_case. MARKETFLOW_AI_CREDITS_* is explicitly excluded: those are
-			// consumable one-time top-up packs (no STARTER/GROWTH/PROFESSIONAL tier suffix), not
-			// a tier plan — they're relocated to plans_addons.go and must survive this migration,
-			// not be swept up by the MARKETFLOW_ prefix match.
-			seg := tierSeg[stripAnyPrefix(base, "ORDERING_", "INVENTORY_", "LOGISTICS_", "PROJECTS_", "MARKETFLOW_")]
+			// Standalone single-module plans: no real tenant runs logistics/marketflow/projects
+			// (2026-09-11) without the rest of the suite, and PowerSuite/ERP already cover 100% of
+			// their catalog — same-tier family row by tenant use_case. MARKETFLOW_AI_CREDITS_* is
+			// explicitly excluded: those are consumable one-time top-up packs (no
+			// STARTER/GROWTH/PROFESSIONAL tier suffix), not a tier plan — they're relocated to
+			// plans_addons.go and must survive this migration, not be swept up by the MARKETFLOW_
+			// prefix match.
+			//
+			// The successors of the standalone ORDERING_*, INVENTORY_* (with INVENTORY_ONE_TIME)
+			// and single-POS POS_DEVICE_* / POS_LICENSE_* / POS_{HOSP,DUKA,DAWA}_LICENSE plans
+			// were removed on 27 November 2026 (owner): production holds none of those plans and
+			// every feature they granted is in a PowerSuite tier
+			// (TestRemovedStandalonePlansCoveredByPowerSuite). isDoomed below still matches their
+			// codes, so a stray row with no subscribers is deleted, and one with subscribers is
+			// logged and kept (no successor), never broken.
+			seg := tierSeg[stripAnyPrefix(base, "LOGISTICS_", "PROJECTS_", "MARKETFLOW_")]
 			if seg == "" {
 				return ""
 			}
 			return fmt.Sprintf("POWERSUITE_%s_%s", familyForTenant(tenantID), seg)
-		case oldCode == "INVENTORY_ONE_TIME":
-			// The one standalone perpetual license among the three (no ORDERING/TREASURY
-			// equivalent existed) → richest one-time tier, mirroring POS_LICENSE_COMPLETE.
-			return fmt.Sprintf("POWERSUITE_%s_GOLD_ONE_TIME", familyForTenant(tenantID))
-		case base == "POS_LICENSE_PER_DEVICE":
-			return fmt.Sprintf("POWERSUITE_%s_BASIC_ONE_TIME", familyForTenant(tenantID))
-		case base == "POS_LICENSE_COMPLETE":
-			return fmt.Sprintf("POWERSUITE_%s_GOLD_ONE_TIME", familyForTenant(tenantID))
-		case base == "POS_HOSP_LICENSE":
-			return "POWERSUITE_HOSP_GOLD_ONE_TIME"
-		case base == "POS_DUKA_LICENSE":
-			return "POWERSUITE_DUKA_GOLD_ONE_TIME"
-		case base == "POS_DAWA_LICENSE":
-			return "POWERSUITE_DAWA_GOLD_ONE_TIME"
 		case oldCode == "ERP_ONE_TIME":
 			return "ERP_GROWTH_ONE_TIME"
 		case yearly && strings.HasPrefix(base, "ISP_"):

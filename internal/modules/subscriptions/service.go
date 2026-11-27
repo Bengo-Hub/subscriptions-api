@@ -10,7 +10,6 @@ import (
 	"github.com/bengobox/subscription-service/internal/ent"
 	"github.com/bengobox/subscription-service/internal/ent/emaillicense"
 	"github.com/bengobox/subscription-service/internal/ent/planfeature"
-	"github.com/bengobox/subscription-service/internal/ent/product"
 	"github.com/bengobox/subscription-service/internal/ent/productsubscription"
 	"github.com/bengobox/subscription-service/internal/ent/subscriptionplan"
 	enttenant "github.com/bengobox/subscription-service/internal/ent/tenant"
@@ -42,6 +41,8 @@ type Service struct {
 	// invoiceUpgrade bills the prorated rest of the current period after an upgrade applied at
 	// once (SetUpgradeInvoicer).
 	invoiceUpgrade func(ctx context.Context, sub *ent.TenantSubscription, from, to *ent.SubscriptionPlan, charge ProratedCharge)
+	// invoiceAddOn raises an add-on's invoice and returns the payment to collect (SetAddOnInvoicer).
+	invoiceAddOn func(ctx context.Context, sub *ent.TenantSubscription, bill AddOnBill) (*AddOnPayment, error)
 }
 
 // SetAddonResolver registers the credit add-on pricer used at checkout.
@@ -247,6 +248,9 @@ type SubscriptionResult struct {
 	UpgradeTrial *UpgradeTrialInfo `json:"upgrade_trial,omitempty"`
 	// ScheduledChange is a plan switch waiting for the next renewal date.
 	ScheduledChange *ScheduledChangeInfo `json:"scheduled_change,omitempty"`
+	// AddOns are the other services' plans on top of the main plan (addons.go): co-terminous with
+	// it, billed with it, each at the share the tenant did not already have.
+	AddOns []AddOnInfo `json:"add_ons"`
 }
 
 // --- State machine ---
@@ -532,7 +536,9 @@ func (s *Service) CreateSubscription(ctx context.Context, in CreateInput) (*Subs
 		return nil, fmt.Errorf("check existing subscription: %w", err)
 	}
 	if exists {
-		return nil, fmt.Errorf("tenant already has a subscription")
+		// The handler sends a subscribed tenant's plan request to PurchaseAddOn first; this only
+		// fires on a race between two first subscribes.
+		return nil, conflictErr("subscription_exists", "This business already has a subscription. Choose a plan to change to or a service to add.")
 	}
 
 	// Lookup plan
@@ -808,6 +814,11 @@ func (s *Service) ChangePlan(ctx context.Context, in ChangePlanInput) (*Subscrip
 		if _, _, err = SyncPlanProducts(ctx, tx.Client(), sub.ID, oldPlan.ID); err != nil {
 			return nil, fmt.Errorf("sync plan products: %w", err)
 		}
+		// Add-ons the new main plan covers in full end now, with a credit for the unused days of a
+		// paid period; the rest are repriced against the new plan at the next renewal.
+		if _, err = retireCoveredAddOns(ctx, tx.Client(), updated, newPlan.ID, oldPlan, true, now); err != nil {
+			return nil, fmt.Errorf("retire covered add-ons: %w", err)
+		}
 		s.emitPlanChanged(ctx, tx, updated, oldPlan, newPlan)
 	}
 
@@ -869,6 +880,10 @@ func (s *Service) CancelSubscription(ctx context.Context, in CancelInput) (*Subs
 	sub, err = update.Save(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("cancel subscription: %w", err)
+	}
+	// Add-ons end with the main subscription (and come back if it is renewed).
+	if err = s.SyncAddOnsWithMainTx(ctx, tx, sub); err != nil {
+		return nil, fmt.Errorf("sync add-ons: %w", err)
 	}
 
 	// The cancellation email names the plan and the date access ends.
@@ -1101,6 +1116,24 @@ func (s *Service) RenewSubscription(ctx context.Context, in RenewInput) (*Subscr
 		if _, _, err = SyncPlanProducts(ctx, tx.Client(), sub.ID, prevPlanID); err != nil {
 			return nil, fmt.Errorf("sync plan products: %w", err)
 		}
+		// The renewal invoice was priced against the new plan, so a covered add-on was not billed
+		// and gets no credit.
+		if _, err = retireCoveredAddOns(ctx, tx.Client(), sub, sub.PlanID, nil, false, now); err != nil {
+			return nil, fmt.Errorf("retire covered add-ons: %w", err)
+		}
+	}
+	// Add-ons renew with the main plan: those cancelled at period end are retired, a cheaper tier
+	// waiting for the renewal takes over, and add-ons switched off with the main plan or on trial
+	// with it are active again.
+	var renewedAddOns int
+	if renewedAddOns, err = applyAddOnsAtRenewal(ctx, tx.Client(), sub.ID, now); err != nil {
+		return nil, fmt.Errorf("renew add-ons: %w", err)
+	}
+	if renewedAddOns > 0 {
+		s.emitSubscriptionUpdatedTx(ctx, tx, sub, "addons_renewed")
+	}
+	if err = s.SyncAddOnsWithMainTx(ctx, tx, sub); err != nil {
+		return nil, fmt.Errorf("sync add-ons: %w", err)
 	}
 
 	renewedPayload := map[string]any{
@@ -1234,98 +1267,27 @@ func (s *Service) AssignProductPlan(ctx context.Context, tenantID uuid.UUID, pro
 		return fmt.Errorf("cannot activate products in %s status", sub.Status)
 	}
 
-	// Resolve the override plan (if a plan code was supplied) and its owning product.
+	// Resolve the override plan (if a plan code was supplied) and its owning product. The product
+	// is resolved up front so an unknown product_code fails clearly before any write. The same
+	// row writer (commitProductLine) serves the self-service add-on path (PurchaseAddOn); a row
+	// assigned here carries no add-on billing marker, so it stays unbilled as before.
 	var overridePlanID *uuid.UUID
 	if planCode != "" {
-		plan, perr := s.client.SubscriptionPlan.Query().
-			Where(subscriptionplan.PlanCodeEQ(planCode), subscriptionplan.IsActiveEQ(true)).
-			Only(ctx)
+		plan, perr := s.resolveOverridePlan(ctx, tenantID, planCode)
 		if perr != nil {
-			if ent.IsNotFound(perr) {
-				return fmt.Errorf("plan not found: %s", planCode)
-			}
-			return fmt.Errorf("lookup plan: %w", perr)
-		}
-		// ETIMS_API_BUNDLED is a zero-fee cross-sell tier for a tenant that ALREADY pays for
-		// etims_integration via some other active plan/product — not a free-for-anyone plan.
-		// is_public=false already blocks self-serve POST /subscription; this is the second
-		// guard, on the only other path (this admin endpoint) that can attach it.
-		if planCode == "ETIMS_API_BUNDLED" {
-			if err := s.requireEtimsIntegrationEntitlement(ctx, tenantID); err != nil {
-				return err
-			}
+			return perr
 		}
 		overridePlanID = &plan.ID
 	}
-
-	// product_id is a required, unique FK on ProductSubscription (Product.code is merely a
-	// denormalized copy for cheap filtering) — resolve it up front so a genuinely unknown
-	// product_code fails clearly here, before opening a transaction, rather than as an opaque
-	// not-null-constraint database error deep inside the Create() call.
-	prod, perr := s.client.Product.Query().Where(product.CodeEQ(productCode)).Only(ctx)
-	if perr != nil {
-		if ent.IsNotFound(perr) {
-			return fmt.Errorf("product not found: %s", productCode)
-		}
-		return fmt.Errorf("lookup product: %w", perr)
-	}
-
-	tx, err := s.client.Tx(ctx)
+	prod, err := s.lookupProduct(ctx, productCode)
 	if err != nil {
-		return fmt.Errorf("start transaction: %w", err)
-	}
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback()
-		}
-	}()
-
-	// A subscription with no product rows yet first gets its plan defaults, so this row is never
-	// its only one (see EnsurePlanDefaultProducts).
-	if _, err = EnsurePlanDefaultProducts(ctx, tx.Client(), sub.ID); err != nil {
 		return err
 	}
-
-	existing, qerr := tx.ProductSubscription.Query().
-		Where(
-			productsubscription.TenantSubscriptionIDEQ(sub.ID),
-			productsubscription.ProductCodeEQ(productCode),
-		).
-		Only(ctx)
-	switch {
-	case qerr == nil:
-		upd := tx.ProductSubscription.UpdateOneID(existing.ID).
-			SetStatus(productsubscription.StatusActive).
-			ClearDeactivatedAt()
-		if overridePlanID != nil {
-			upd = upd.SetOverridePlanID(*overridePlanID)
-		}
-		if _, err = upd.Save(ctx); err != nil {
-			return fmt.Errorf("update product subscription: %w", err)
-		}
-	case ent.IsNotFound(qerr):
-		create := tx.ProductSubscription.Create().
-			SetTenantSubscriptionID(sub.ID).
-			SetProductID(prod.ID).
-			SetProductCode(productCode).
-			SetStatus(productsubscription.StatusActive).
-			SetActivatedAt(time.Now().UTC())
-		if overridePlanID != nil {
-			create = create.SetOverridePlanID(*overridePlanID)
-		}
-		if _, err = create.Save(ctx); err != nil {
-			return fmt.Errorf("create product subscription: %w", err)
-		}
-	default:
-		err = fmt.Errorf("check product subscription: %w", qerr)
-		return err
-	}
-
-	s.emitSubscriptionUpdatedTx(ctx, tx, sub, "product_activated")
-	if err = tx.Commit(); err != nil {
-		return fmt.Errorf("commit: %w", err)
-	}
-	return nil
+	return s.commitProductLine(ctx, sub, prod, productLine{
+		OverridePlanID: overridePlanID,
+		Status:         productsubscription.StatusActive,
+		DropMeta:       []string{MetaAddOnFollowedMain},
+	}, "product_activated")
 }
 
 // DeactivateProduct disables a product subscription and refreshes composite entitlements.
@@ -1748,6 +1710,10 @@ func (s *Service) activateFreePlan(ctx context.Context, in InitiateSubscriptionI
 	if _, err = EnsurePlanDefaultProducts(ctx, tx.Client(), saved.ID); err != nil {
 		return nil, err
 	}
+	// A reactivated subscription brings back the add-ons that ended with it.
+	if err = s.SyncAddOnsWithMainTx(ctx, tx, saved); err != nil {
+		return nil, fmt.Errorf("sync add-ons: %w", err)
+	}
 	prevPlanID := uuid.Nil
 	if existing != nil && existing.PlanID != plan.ID {
 		prevPlanID = existing.PlanID
@@ -1890,6 +1856,7 @@ func (s *Service) buildResult(sub *ent.TenantSubscription, plan *ent.Subscriptio
 		Features:           []string{},
 		Limits:             map[string]int{},
 		AllowOverage:       sub.AllowOverage,
+		AddOns:             []AddOnInfo{},
 	}
 
 	// Derive access status (grace keeps access alive while past-due but within window).

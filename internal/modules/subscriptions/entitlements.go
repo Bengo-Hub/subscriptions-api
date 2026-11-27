@@ -178,6 +178,14 @@ func (s *Service) GetSubscriptionResult(ctx context.Context, tenantID uuid.UUID)
 		overlayPlanEntitlements(result, pp)
 	}
 
+	// The add-ons themselves, for the billing page (fail open like the overlays above).
+	if addOns, aerr := s.addOnInfos(ctx, sub); aerr != nil {
+		s.log.Warn("composite entitlements: failed to load add-ons",
+			zap.String("tenant_id", tenantID.String()), zap.Error(aerr))
+	} else {
+		result.AddOns = addOns
+	}
+
 	if codes, cerr := s.activeProductCodesForSub(ctx, sub.ID); cerr != nil {
 		s.log.Warn("composite entitlements: failed to load active product codes",
 			zap.String("tenant_id", tenantID.String()), zap.Error(cerr))

@@ -135,7 +135,9 @@ func expireSubscriptions(ctx context.Context, log *zap.Logger, orm *ent.Client, 
 	graceStarted, expiredCount := 0, 0
 	for _, sub := range pastDue {
 		isTrial := sub.Status == tenantsubscription.StatusTRIAL
-		if isTrial && sub.Edges.Plan != nil && subscriptions.EffectivePrice(sub, sub.Edges.Plan) == 0 {
+		// A paid add-on on a free plan still has to be paid for, so that trial goes through grace.
+		if isTrial && sub.Edges.Plan != nil && subscriptions.EffectivePrice(sub, sub.Edges.Plan) == 0 &&
+			!subscriptions.HasBilledAddOns(ctx, orm, sub) {
 			activateFreeTrial(ctx, log, orm, svc, sub)
 			continue
 		}
@@ -188,6 +190,12 @@ func expireSubscriptions(ctx context.Context, log *zap.Logger, orm *ent.Client, 
 		if err != nil {
 			_ = tx.Rollback()
 			log.Error("expiry job: failed to expire subscription", zap.String("sub_id", sub.ID.String()), zap.Error(err))
+			continue
+		}
+		// Add-ons end with the main subscription; a failure leaves it for the next hourly run.
+		if err := svc.SyncAddOnsWithMainTx(ctx, tx, updated); err != nil {
+			_ = tx.Rollback()
+			log.Error("expiry job: failed to switch add-ons off", zap.String("sub_id", sub.ID.String()), zap.Error(err))
 			continue
 		}
 		// The access-blocked email names the plan and carries the unpaid invoice and pay link, the
@@ -246,7 +254,7 @@ func initiateRenewals(ctx context.Context, log *zap.Logger, orm *ent.Client, svc
 			continue
 		}
 
-		if subscriptions.EffectivePrice(sub, plan) == 0 {
+		if subscriptions.EffectivePrice(sub, plan) == 0 && !subscriptions.HasBilledAddOns(ctx, orm, sub) {
 			// Free plan (or a custom price waived to 0): extend period directly
 			extendFreePlan(ctx, log, orm, svc, sub)
 		} else {
@@ -279,6 +287,12 @@ func activateFreeTrial(ctx context.Context, log *zap.Logger, orm *ent.Client, sv
 	if err != nil {
 		_ = tx.Rollback()
 		log.Error("expiry job: failed to activate free trial", zap.String("tenant_id", sub.TenantID.String()), zap.Error(err))
+		return
+	}
+	// Trial add-ons convert with the main plan (only free ones reach here).
+	if err := svc.SyncAddOnsWithMainTx(ctx, tx, updated); err != nil {
+		_ = tx.Rollback()
+		log.Error("expiry job: failed to convert trial add-ons", zap.String("tenant_id", sub.TenantID.String()), zap.Error(err))
 		return
 	}
 	svc.WriteOutboxEventPublic(ctx, tx, updated.TenantID, "subscription", updated.ID, "renewed", map[string]any{

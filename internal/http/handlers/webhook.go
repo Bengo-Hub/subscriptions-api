@@ -233,6 +233,10 @@ func (h *WebhookHandler) activateSubscription(ctx context.Context, tenantID uuid
 	if err != nil {
 		return err
 	}
+	// Add-ons come back (or convert from trial) with the main subscription.
+	if err = h.svc.SyncAddOnsWithMainTx(ctx, tx, sub); err != nil {
+		return err
+	}
 
 	h.svc.WriteOutboxEventPublic(ctx, tx, tenantID, "subscription", sub.ID, "activated", map[string]any{
 		"tenant_id": tenantID.String(),
@@ -275,6 +279,10 @@ func (h *WebhookHandler) markPaymentRequired(ctx context.Context, tenantID uuid.
 		SetStatus(tenantsubscription.StatusSUSPENDED).
 		Save(ctx)
 	if err != nil {
+		return err
+	}
+	// Add-ons are suspended with the main subscription.
+	if err = h.svc.SyncAddOnsWithMainTx(ctx, tx, sub); err != nil {
 		return err
 	}
 

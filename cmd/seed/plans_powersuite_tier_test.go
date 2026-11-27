@@ -27,11 +27,11 @@ func suiteServices(feats []string) map[string]bool {
 	return out
 }
 
-// What each PowerSuite tier opens, worked out from the real catalog. Tier 1 is POS, Inventory and
-// Books and nothing else, in all three families.
+// What each PowerSuite tier opens, worked out from the real catalog. Tier 1 is POS, Inventory,
+// Books and MarketFlow Starter (owner, 27 November 2026) and nothing else, in all three families.
 func TestPowerSuiteTierServices(t *testing.T) {
 	want := map[int][]string{
-		1: {"pos", "inventory", "treasury"},
+		1: {"pos", "inventory", "treasury", "marketflow"},
 		2: {"pos", "inventory", "treasury", "ordering", "logistics", "marketflow"},
 		3: {"pos", "inventory", "treasury", "ordering", "logistics", "marketflow", "erp", "projects"},
 	}
@@ -74,7 +74,9 @@ func TestPowerSuiteTier1DropsPaidModules(t *testing.T) {
 		// bulk_import stays paid; credit notes, approvals and recurring invoices stay tier 2+
 		// even though invoices themselves open at tier 1 (owner decision 2026-11-12).
 		for _, code := range []string{
-			"online_ordering", "loyalty_program", "paystack_integration", "rider_management", "contact_management", "basic_logistics_access",
+			"online_ordering", "loyalty_program", "paystack_integration", "rider_management", "basic_logistics_access",
+			// MarketFlow Starter is included, the paid CRM is not.
+			"basic_campaigns", "landing_pages", "ai_chat_agent",
 			"bulk_import", "credit_notes", "treasury_approvals", "recurring_invoices",
 		} {
 			if contains(feats, code) {
@@ -82,9 +84,14 @@ func TestPowerSuiteTier1DropsPaidModules(t *testing.T) {
 			}
 		}
 		limits := useCaseSuiteLimits(fam.key, 1)
-		for _, key := range []string{"max_riders", "max_contacts", "max_campaigns"} {
-			if _, ok := limits[key]; ok {
-				t.Errorf("%s tier 1 must not carry the %s limit", fam.key, key)
+		if _, ok := limits["max_riders"]; ok {
+			t.Errorf("%s tier 1 must not carry the max_riders limit", fam.key)
+		}
+		// The CRM limits tier 1 has are MarketFlow Starter's.
+		starter := marketflowPlanLimits(marketflowStarterTier())
+		for _, key := range []string{"max_contacts", "max_leads", "max_campaigns"} {
+			if limits[key] != starter[key] {
+				t.Errorf("%s tier 1 %s = %v, want Starter's %v", fam.key, key, limits[key], starter[key])
 			}
 		}
 		if _, ok := limits["inventory_max_sku"]; !ok {

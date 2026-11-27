@@ -87,8 +87,11 @@ func generateUpcomingInvoices(ctx context.Context, log *zap.Logger, orm *ent.Cli
 		if sub.Edges.Tenant != nil && exemptTenantSlug(sub.Edges.Tenant.Slug) {
 			continue
 		}
-		if sub.Edges.Plan == nil || subscriptions.EffectivePrice(sub, sub.Edges.Plan) == 0 {
-			continue // free plans (or a custom price waived to 0) are extended directly by the renewal job
+		if sub.Edges.Plan == nil {
+			continue
+		}
+		if subscriptions.EffectivePrice(sub, sub.Edges.Plan) == 0 && !subscriptions.HasBilledAddOns(ctx, orm, sub) {
+			continue // free plans (or a custom price waived to 0) with no paid add-on are extended directly by the renewal job
 		}
 		res, err := invSvc.GenerateAndSend(ctx, sub, false)
 		if err != nil {

@@ -13,13 +13,18 @@ import (
 	"github.com/bengobox/subscription-service/internal/modules/subscriptions"
 )
 
-// metaProrationInvoices lists the upgrades already invoiced ("<from>:<to>:<period start>"), so a
-// retried call never bills the same upgrade twice.
+// metaProrationInvoices lists the upgrades and add-ons already invoiced, so a retried call never
+// bills the same change twice.
 const metaProrationInvoices = "proration_invoice_keys"
 
 // prorationKey identifies one upgrade within one billing period.
 func prorationKey(from, to uuid.UUID, periodStart time.Time) string {
 	return from.String() + ":" + to.String() + ":" + periodStart.UTC().Format(time.RFC3339)
+}
+
+// addOnInvoiceKey identifies one add-on plan within one billing period.
+func addOnInvoiceKey(plan uuid.UUID, periodStart time.Time) string {
+	return "addon:" + plan.String() + ":" + periodStart.UTC().Format(time.RFC3339)
 }
 
 // InvoiceProratedUpgrade bills the rest of the current period after an upgrade applied at once
@@ -36,61 +41,157 @@ func (s *InvoiceService) InvoiceProratedUpgrade(ctx context.Context, tenantID uu
 	if err != nil {
 		return err
 	}
-	key := prorationKey(from.ID, to.ID, charge.PeriodStart)
+	currency := to.Currency
+	if currency == "" {
+		currency = "KES"
+	}
+	_, err = s.raiseOneOffInvoice(ctx, sub, oneOffInvoice{
+		key:      prorationKey(from.ID, to.ID, charge.PeriodStart),
+		planCode: to.PlanCode,
+		currency: currency,
+		net:      charge.NetAmount,
+		lines: []map[string]any{{
+			"description": fmt.Sprintf("Upgrade from %s to %s, %s to %s (%d month(s) x %s %.2f difference x %.0f%% of the period left)",
+				from.Name, to.Name, charge.From.UTC().Format("02 Jan 2006"), charge.PeriodEnd.UTC().Format("02 Jan 2006"),
+				charge.Months, currency, charge.MonthlyDiff, charge.Fraction*100),
+			"quantity":   1,
+			"unit_price": charge.NetAmount,
+			"tax_rate":   s.vatRate,
+		}},
+		meta: map[string]any{
+			"plan_change_from": from.PlanCode,
+			"proration":        true,
+			"period_end":       charge.PeriodEnd.UTC().Format(time.RFC3339),
+		},
+		logMsg: "upgrade proration invoice raised",
+	})
+	return err
+}
+
+// InvoiceAddOn bills an add-on taken mid-period (owner, 27 November 2026), due at once:
+//   - the prorated rest of the current period, one line labelled "<plan> add-on, prorated to
+//     <date>" with the breakdown: charged monthly price (the share of the list price the tenant
+//     did not already have, or its rise over the tier it replaces) x months x share of the period
+//     left;
+//   - when the renewal invoice for this cycle is already out (it was raised without the add-on),
+//     the coming period too: NextPeriodMonthly x months.
+//
+// Paying it never renews the subscription (plan_change_payment_refs). Returns the payment to
+// collect, or nil when there was nothing to bill or it was billed already.
+func (s *InvoiceService) InvoiceAddOn(ctx context.Context, sub *ent.TenantSubscription, bill subscriptions.AddOnBill) (*subscriptions.AddOnPayment, error) {
+	if s.treasury == nil {
+		return nil, nil
+	}
+	full, err := s.loadSub(ctx, sub.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	currency := bill.Plan.Currency
+	if currency == "" {
+		currency = "KES"
+	}
+	charge := bill.Proration
+	var lines []map[string]any
+	var net float64
+	if charge.NetAmount > 0 {
+		lines = append(lines, map[string]any{
+			"description": fmt.Sprintf("%s add-on, prorated to %s (%d month(s) x %s %.2f a month x %.0f%% of the period left; list price %s %.2f a month, %.0f%% already in your plan)",
+				bill.Plan.Name, charge.PeriodEnd.UTC().Format("02 Jan 2006"), charge.Months, currency, charge.MonthlyDiff,
+				charge.Fraction*100, currency, bill.Share.FullPrice, bill.Share.CoveredShare*100),
+			"quantity":   1,
+			"unit_price": charge.NetAmount,
+			"tax_rate":   s.vatRate,
+		})
+		net += charge.NetAmount
+	}
+	startKey := full.CurrentPeriodStart.UTC().Format(time.RFC3339)
+	renewalOut := stringMeta(full.Metadata, "last_invoice_id") != "" && stringMeta(full.Metadata, "last_invoice_period_start") == startKey
+	if renewalOut && bill.NextPeriodMonthly > 0 {
+		months := subscriptions.BillingCycleMonths(string(full.BillingCycle))
+		if months <= 0 {
+			months = 1
+		}
+		lines = append(lines, map[string]any{
+			"description": fmt.Sprintf("%s add-on, next period from %s (%d month(s) x %s %.2f)",
+				bill.Plan.Name, full.CurrentPeriodEnd.UTC().Format("02 Jan 2006"), months, currency, bill.NextPeriodMonthly),
+			"quantity":   months,
+			"unit_price": bill.NextPeriodMonthly,
+			"tax_rate":   s.vatRate,
+		})
+		net += bill.NextPeriodMonthly * float64(months)
+	}
+	if len(lines) == 0 {
+		return nil, nil
+	}
+	return s.raiseOneOffInvoice(ctx, full, oneOffInvoice{
+		key:      addOnInvoiceKey(bill.Plan.ID, full.CurrentPeriodStart),
+		planCode: bill.Plan.PlanCode,
+		currency: currency,
+		net:      net,
+		lines:    lines,
+		meta: map[string]any{
+			"add_on":        bill.ProductCode,
+			"proration":     true,
+			"charged_share": bill.Share.ChargedShare,
+			"period_end":    full.CurrentPeriodEnd.UTC().Format(time.RFC3339),
+		},
+		logMsg: "add-on invoice raised",
+	})
+}
+
+// oneOffInvoice is an invoice raised outside the renewal cycle (an upgrade or an add-on).
+type oneOffInvoice struct {
+	key      string
+	planCode string
+	currency string
+	net      float64
+	lines    []map[string]any
+	meta     map[string]any
+	logMsg   string
+}
+
+// raiseOneOffInvoice creates, sends and links a payment intent for a one-off invoice, records its
+// key (idempotency) and payment refs (so paying it never renews), and emits invoice_generated.
+func (s *InvoiceService) raiseOneOffInvoice(ctx context.Context, sub *ent.TenantSubscription, in oneOffInvoice) (*subscriptions.AddOnPayment, error) {
 	var done []string
 	if raw, ok := sub.Metadata[metaProrationInvoices].([]any); ok {
 		for _, v := range raw {
 			if k, ok := v.(string); ok {
-				if k == key {
-					return nil // already invoiced
+				if k == in.key {
+					return nil, nil // already invoiced
 				}
 				done = append(done, k)
 			}
 		}
 	}
-
-	currency := to.Currency
-	if currency == "" {
-		currency = "KES"
-	}
-	total := charge.NetAmount * (1 + s.vatRate/100)
-	lines := []map[string]any{{
-		"description": fmt.Sprintf("Upgrade from %s to %s, %s to %s (%d month(s) x %s %.2f difference x %.0f%% of the period left)",
-			from.Name, to.Name, charge.From.UTC().Format("02 Jan 2006"), charge.PeriodEnd.UTC().Format("02 Jan 2006"),
-			charge.Months, currency, charge.MonthlyDiff, charge.Fraction*100),
-		"quantity":   1,
-		"unit_price": charge.NetAmount,
-		"tax_rate":   s.vatRate,
-	}}
+	total := in.net * (1 + s.vatRate/100)
 	customerName := ""
 	if sub.Edges.Tenant != nil {
 		customerName = sub.Edges.Tenant.Name
 	}
 	customerEmail := billingEmail(sub)
 	now := time.Now().UTC()
+	meta := map[string]any{"billed_tenant_id": sub.TenantID.String(), "plan_code": in.planCode}
+	for k, v := range in.meta {
+		meta[k] = v
+	}
 	resp, err := s.treasury.Post(ctx, fmt.Sprintf("/api/v1/s2s/%s/invoices", s.platformTenantID), map[string]any{
 		"customer_name":  customerName,
 		"customer_email": customerEmail,
 		"invoice_type":   "subscription",
 		"invoice_date":   now.Format(time.RFC3339),
 		"due_date":       now.Format(time.RFC3339),
-		"currency":       currency,
+		"currency":       in.currency,
 		"reference_id":   sub.ID.String(),
 		"reference_type": "subscription",
-		"lines":          lines,
-		"metadata": map[string]any{
-			"billed_tenant_id": sub.TenantID.String(),
-			"plan_code":        to.PlanCode,
-			"plan_change_from": from.PlanCode,
-			"proration":        true,
-			"period_end":       charge.PeriodEnd.UTC().Format(time.RFC3339),
-		},
+		"lines":          in.lines,
+		"metadata":       meta,
 	}, s.headers())
 	if err != nil || !resp.IsSuccess() {
 		if err == nil {
 			err = fmt.Errorf("HTTP %d", resp.StatusCode)
 		}
-		return fmt.Errorf("treasury create upgrade invoice: %w", err)
+		return nil, fmt.Errorf("treasury create invoice: %w", err)
 	}
 	var inv struct {
 		ID            string `json:"id"`
@@ -98,54 +199,59 @@ func (s *InvoiceService) InvoiceProratedUpgrade(ctx context.Context, tenantID uu
 		PublicToken   string `json:"public_token"`
 	}
 	if err := json.Unmarshal(resp.Body, &inv); err != nil {
-		return fmt.Errorf("decode upgrade invoice: %w", err)
+		return nil, fmt.Errorf("decode invoice: %w", err)
 	}
 	if _, err := s.treasury.Post(ctx, fmt.Sprintf("/api/v1/s2s/%s/invoices/%s/send", s.platformTenantID, inv.ID), map[string]any{}, s.headers()); err != nil {
-		s.log.Warn("upgrade invoice: send failed (continuing)", zap.String("invoice_id", inv.ID), zap.Error(err))
+		s.log.Warn("one-off invoice: send failed (continuing)", zap.String("invoice_id", inv.ID), zap.Error(err))
 	}
 
+	pay := &subscriptions.AddOnPayment{
+		InvoiceID: inv.ID, InvoiceNumber: inv.InvoiceNumber, AmountDue: total, Amount: total, Currency: in.currency,
+	}
 	payRef := invoicePayRef(sub, inv.ID)
 	refs := []string{inv.ID, payRef}
 	intentResp, ierr := s.treasury.Post(ctx, fmt.Sprintf("/api/v1/s2s/%s/payments/intents", sub.TenantID),
-		subscriptionIntentRequest(sub, inv.ID, inv.InvoiceNumber, to.PlanCode, currency, customerEmail, total, payRef), s.headers())
+		subscriptionIntentRequest(sub, inv.ID, inv.InvoiceNumber, in.planCode, in.currency, customerEmail, total, payRef), s.headers())
 	if ierr == nil && intentResp.IsSuccess() {
 		var ir struct {
-			IntentID string `json:"intent_id"`
+			IntentID         string `json:"intent_id"`
+			InitiateURL      string `json:"initiate_url"`
+			AuthorizationURL string `json:"authorization_url"`
 		}
 		if json.Unmarshal(intentResp.Body, &ir) == nil && ir.IntentID != "" {
 			refs = append(refs, ir.IntentID)
+			pay.IntentID, pay.InitiateURL, pay.AuthorizationURL = ir.IntentID, ir.InitiateURL, ir.AuthorizationURL
 		}
 	}
 	pdfURL, invoiceURL := publicInvoiceLinks(s.treasuryAPIBase, s.treasuryUIBase, inv.PublicToken)
-	payURL := ""
 	if inv.PublicToken != "" {
-		payURL = fmt.Sprintf("%s/i/%s", s.treasuryUIBase, inv.PublicToken)
+		pay.PayURL = fmt.Sprintf("%s/i/%s", s.treasuryUIBase, inv.PublicToken)
 	}
 
-	meta := cloneMeta(sub.Metadata)
+	subMeta := cloneMeta(sub.Metadata)
 	keys := make([]any, 0, len(done)+1)
 	for _, k := range done {
 		keys = append(keys, k)
 	}
-	meta[metaProrationInvoices] = append(keys, key)
-	meta[subscriptions.MetaPlanChangePaymentRefs] = subscriptions.AppendPlanChangePaymentRefs(meta, refs...)
+	subMeta[metaProrationInvoices] = append(keys, in.key)
+	subMeta[subscriptions.MetaPlanChangePaymentRefs] = subscriptions.AppendPlanChangePaymentRefs(subMeta, refs...)
 
 	tx, err := s.orm.Tx(ctx)
 	if err != nil {
-		return fmt.Errorf("tx: %w", err)
+		return nil, fmt.Errorf("tx: %w", err)
 	}
-	if _, err := tx.TenantSubscription.UpdateOneID(sub.ID).SetMetadata(meta).Save(ctx); err != nil {
+	if _, err := tx.TenantSubscription.UpdateOneID(sub.ID).SetMetadata(subMeta).Save(ctx); err != nil {
 		_ = tx.Rollback()
-		return fmt.Errorf("persist upgrade invoice markers: %w", err)
+		return nil, fmt.Errorf("persist invoice markers: %w", err)
 	}
 	s.svc.WriteOutboxEventPublic(ctx, tx, sub.TenantID, "subscription", sub.ID, "invoice_generated", map[string]any{
 		"tenant_id":      sub.TenantID.String(),
-		"plan_code":      to.PlanCode,
+		"plan_code":      in.planCode,
 		"amount":         total,
-		"currency":       currency,
+		"currency":       in.currency,
 		"invoice_number": inv.InvoiceNumber,
 		"due_date":       now.Format(time.RFC3339),
-		"pay_url":        payURL,
+		"pay_url":        pay.PayURL,
 		"pdf_url":        pdfURL,
 		"invoice_url":    invoiceURL,
 		"notification": map[string]any{
@@ -154,10 +260,9 @@ func (s *InvoiceService) InvoiceProratedUpgrade(ctx context.Context, tenantID uu
 		},
 	})
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit: %w", err)
+		return nil, fmt.Errorf("commit: %w", err)
 	}
-	s.log.Info("upgrade proration invoice raised", zap.String("tenant_id", tenantID.String()),
-		zap.String("invoice_number", inv.InvoiceNumber), zap.String("from", from.PlanCode),
-		zap.String("to", to.PlanCode), zap.Float64("amount", total))
-	return nil
+	s.log.Info(in.logMsg, zap.String("tenant_id", sub.TenantID.String()),
+		zap.String("invoice_number", inv.InvoiceNumber), zap.String("plan_code", in.planCode), zap.Float64("amount", total))
+	return pay, nil
 }

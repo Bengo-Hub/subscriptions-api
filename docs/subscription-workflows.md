@@ -994,3 +994,103 @@ What each lifecycle event now carries and which email it sends:
 `renewal_initiated` stays internal: the `renewed` email that follows a payment is the confirmation.
 The grace and cancellation templates also hide the plan line when an event has no plan, so a
 missing field can no longer leave a broken sentence.
+
+## 22. Adding another service's plan: add-ons (2026-11-27)
+
+On 27 November 2026 Hadia (TREASURY_GROWTH) chose the free MarketFlow plan. `POST /subscription`
+answered 500 "tenant already has a subscription" and saved nothing, so its token never carried
+`marketflow` and marketflow-api refused every call. I replaced that dead end with one rule set for
+a tenant that already has a subscription and asks for another plan. These rules come from Stripe
+and Chargebee practice: add-ons share the main plan's period, are prorated when taken mid-period,
+and the tenant gets one bill date.
+
+### What a request becomes
+
+`POST /subscription` with a `plan_code` (and `terms_version` / `terms_accepted`, which I record on
+the add-on) is handled by `PurchaseAddOn` when the tenant has a subscription:
+
+1. The plan it is already on, or a one-time licence on either side: 409.
+2. A plan of the main plan's own service: the plan change flow (`ChangePlan`): a dearer plan now
+   with the prorated difference, a cheaper one at the renewal date, trial rules as they are.
+3. A plan that holds every feature of the main plan and every limit at least as high (a superset):
+   also `ChangePlan`, so it becomes the main plan. Add-ons that the new main plan now covers in full
+   end at once, and the unused days of a paid period come back as wallet credit, taken off the next
+   invoice.
+4. A plan whose every feature and limit the tenant already has (main plan plus add-ons): 409 with
+   `outcome: "covered"`.
+5. Anything else becomes an add-on on that service's product row (`override_plan_id` = the plan).
+
+### What an add-on costs
+
+I never bill the same thing twice. An add-on plan sells items: its feature codes (shared platform
+codes such as branding and M-Pesa are left out) and its capacity limits (overage price keys are
+rates and are left out). An item is covered when the tenant already has it; a limit is covered only
+when the tenant's value is at least as high, and -1 (unlimited) beats every number. A higher limit
+is new and is paid for. Then:
+
+```
+weight(item)      = plan metadata feature_weights[item], or 1
+charged_share     = weight of uncovered items / weight of all items
+charged a month   = round(base_price x charged_share, 2)
+full price        = charged_share 1, only when nothing overlaps
+```
+
+`subscriptions.addon_overlap_pricing` (platform service config) switches between `unique_share`
+(the default) and `full_price`; `subscriptions.addon_min_charged_share` sets a floor on a share
+above 0. Add-ons are priced in the order they were bought, so an overlap between two add-ons is
+paid once. The share is worked out again at every renewal against the plan that renewal bills, so
+a main plan change reprices every add-on.
+
+### When it starts and how it is billed
+
+- Main plan on trial: the add-on is on trial to the same end date, costs nothing now and is billed
+  on the main plan's first invoice. It never gets trial days of its own.
+- Main plan active: the add-on is on at once (the same convention as an upgrade made mid-period)
+  and the rest of the period is billed on its own invoice:
+  `charged a month x months of the cycle x (period end - now) / (period end - period start)`.
+  The invoice line reads "<plan> add-on, prorated to <date>" with that breakdown. If the renewal
+  invoice for the period is already out, the same invoice adds the coming period. Paying it never
+  renews the subscription. The response carries the payment to collect.
+- A KES 0 add-on, or one whose new items are free, is on at once with no invoice.
+- Moving an add-on to a dearer tier bills the prorated rise now; a cheaper tier starts at renewal.
+- The renewal invoice has one line per paid add-on at its share for every month of the main cycle
+  (MONTHLY, SEMI_ANNUAL or ANNUAL). Plans carry a monthly price, so every add-on plan has a price for
+  any cycle; one-time plans cannot be add-ons. A free main plan with a paid add-on is invoiced like a
+  paid plan.
+- Rows a platform admin assigns (`POST /admin/tenants/{id}/products`) are complimentary as before:
+  they count as already owned and are not billed.
+
+### Lifecycle
+
+Add-ons follow the main subscription. When it expires, is cancelled or suspended (dormancy, the
+treasury webhook, an admin edit) they are suspended with `deactivated_at`; when it is renewed or
+reactivated they come back, and trial add-ons convert when the main trial converts. A tenant admin
+removes one with `DELETE /subscription/add-ons/{product_code}`: it keeps working to the renewal, the
+renewal invoice leaves it out, and paying that renewal switches it off. Asking for the same plan
+again before then keeps it. Every change emits `tenant.subscription.updated` so tokens refresh.
+
+State lives in the product row's `metadata`: `addon`, `addon_source`, `addon_added_at`,
+`cancel_at_period_end`, `addon_scheduled_plan_id`, `addon_followed_main`, `addon_retired`.
+
+### API
+
+`GET /subscription` and `GET /tenants/{id}/subscription` gain `add_ons`:
+
+```json
+[{"product_code":"marketflow","plan_code":"MARKETFLOW_LITE","plan_name":"MarketFlow Lite",
+  "service_tag":"marketflow","status":"active","price":1200,"full_price":1500,"covered_share":0.2,
+  "currency":"KES","billing_cycle":"MONTHLY","trial_ends_at":null,
+  "current_period_end":"2026-12-17T00:00:00Z","activated_at":"2026-11-27T10:00:00Z",
+  "cancel_at_period_end":false,"billed":true}]
+```
+
+`price` is what the add-on adds to each bill of the main cycle. `GET /billing/invoice-preview`
+keeps `estimated_total_kes` for the plan alone and adds `plan_addons` and `plan_addons_total_kes`.
+
+### MarketFlow Starter in every commerce plan
+
+Every tier of PowerSuite (every family, monthly and one-time), Treasury and ERP now includes
+MARKETFLOW_STARTER's features and limits, built from the MarketFlow seed so they stay in step. The
+token then carries `marketflow` for those tenants without buying anything. The standalone
+Ordering, Inventory and single-POS plans and the ordering bundle are gone from the seed; a seed test
+checks every feature they granted is in a PowerSuite tier.

@@ -928,6 +928,12 @@ func (h *PlatformHandler) UpdateSubscriptionStatus(w http.ResponseWriter, r *htt
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to update subscription"})
 		return
 	}
+	// Add-ons follow the main status the admin set.
+	if h.subSvc != nil {
+		if serr := h.subSvc.SyncAddOnsWithMainNow(ctx, sub); serr != nil {
+			h.log.Warn("subscription status: add-ons not synced", zap.String("tenant_id", sub.TenantID.String()), zap.Error(serr))
+		}
+	}
 
 	if h.featureHandler != nil {
 		h.featureHandler.InvalidateCache(ctx, sub.TenantID)
@@ -1375,6 +1381,12 @@ func (h *PlatformHandler) UpdateSubscription(w http.ResponseWriter, r *http.Requ
 		h.log.Error("failed to update subscription", zap.Error(err))
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to update subscription"})
 		return
+	}
+	// Add-ons follow a status (or trial end) the admin set.
+	if h.subSvc != nil && (body.Status != nil || body.TrialEndsAt != nil) {
+		if serr := h.subSvc.SyncAddOnsWithMainNow(ctx, updated); serr != nil {
+			h.log.Warn("subscription edit: add-ons not synced", zap.String("tenant_id", updated.TenantID.String()), zap.Error(serr))
+		}
 	}
 
 	// A plan moved by the platform admin syncs the product rows and the included allowance.

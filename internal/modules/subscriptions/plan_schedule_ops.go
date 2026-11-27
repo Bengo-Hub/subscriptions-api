@@ -240,6 +240,12 @@ func (s *Service) applyScheduledChange(ctx context.Context, sub *ent.TenantSubsc
 			s.log.Warn("scheduled plan change: plan products not synced",
 				zap.String("tenant_id", sub.TenantID.String()), zap.Error(perr))
 		}
+		// A scheduled change lands on a renewal date, whose invoice was priced against the new
+		// plan: add-ons it covers in full end without a credit.
+		if _, rerr := retireCoveredAddOns(ctx, tx.Client(), sub, newPlan.ID, nil, false, now); rerr != nil {
+			s.log.Warn("scheduled plan change: covered add-ons not retired",
+				zap.String("tenant_id", sub.TenantID.String()), zap.Error(rerr))
+		}
 		s.emitPlanChanged(ctx, tx, sub, oldPlan, newPlan)
 	}); err != nil {
 		return err

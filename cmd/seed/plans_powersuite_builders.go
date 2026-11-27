@@ -190,7 +190,7 @@ func powerSuiteLimits(tier int) map[string]any {
 			"max_devices":  5,
 			"max_cashiers": 10,
 			"max_tables":   50,
-			// Inventory — aligned with INVENTORY_GROWTH standalone
+			// Inventory (the levels the removed standalone inventory Growth tier had)
 			"inventory_max_sku":             5000,
 			"inventory_max_warehouses":      5,
 			"inventory_max_images_per_item": 5,

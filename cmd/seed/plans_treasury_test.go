@@ -56,8 +56,16 @@ func TestTreasuryPlansCarryNoOtherProduct(t *testing.T) {
 		}
 		tags[e.code][e.service] = true
 	}
+	// MarketFlow Starter is the one other product every treasury tier carries (27 November 2026).
+	starter := map[string]bool{}
+	for _, f := range marketflowStarterFeatures() {
+		starter[f] = true
+	}
 	for _, tier := range treasuryTiers {
 		for _, f := range treasuryPlanFeatures(tier.tier) {
+			if starter[f] {
+				continue
+			}
 			owners := tags[canonicalFeatureCode(f)]
 			if !owners["treasury"] && !owners["platform"] && !owners[sharedServiceTag] {
 				t.Errorf("%s: %q belongs to %v, not treasury or the platform", tier.code, f, owners)

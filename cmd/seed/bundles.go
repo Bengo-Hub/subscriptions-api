@@ -13,8 +13,7 @@ import (
 )
 
 // ── Bundles ──────────────────────────────────────────────────────────────────
-// Curated product combinations with tiered pricing.
-// The "delivery" bundle covers ordering + logistics + treasury + storefront tiers.
+// Curated product combinations with tiered pricing: the PowerSuite families and Library.
 
 func seedBundles(ctx context.Context, tx *ent.Tx) error {
 	type bundleDef struct {
@@ -28,27 +27,14 @@ func seedBundles(ctx context.Context, tx *ent.Tx) error {
 		sortOrder   int
 	}
 
+	// The "ordering" bundle (id …0001, ORDERING_* tiers) was removed on 27 November 2026 with the
+	// standalone ordering plans it sold (owner); ordering lives inside PowerSuite only.
+	// retireOrderingBundle switches off the row earlier seeds left in the database.
+	if err := retireOrderingBundle(ctx, tx); err != nil {
+		return err
+	}
+
 	bundles := []bundleDef{
-		{
-			id:   uuid.MustParse("20000000-0000-0000-0000-000000000001"),
-			code: "ordering",
-			name: "Codevertex Ordering",
-			description: "Complete food delivery platform: online ordering, logistics, payments, and storefront. " +
-				"Pricing matches the Urban Cafe Food Delivery System Inception Report tiers.",
-			products: []schema.BundleProduct{
-				{ProductCode: "ordering"},
-				{ProductCode: "logistics"},
-				{ProductCode: "treasury"},
-				{ProductCode: "storefront"},
-			},
-			tiers: []schema.BundleTier{
-				{PlanCode: "ORDERING_STARTER", MonthlyPrice: 2500, YearlyPrice: 27500},
-				{PlanCode: "ORDERING_GROWTH", MonthlyPrice: 6000, YearlyPrice: 66000},
-				{PlanCode: "ORDERING_PROFESSIONAL", MonthlyPrice: 12500, YearlyPrice: 137500},
-			},
-			isDefault: true,
-			sortOrder: 1,
-		},
 		// The former "pos-suite" (id …0002) and generic "powersuite" (id …0003) bundles were
 		// SUPERSEDED by the three per-use-case PowerSuite bundles below (same stable ids reused
 		// so the upsert reworks the rows in place; docs/subscription-plans/). Yearly price is
@@ -156,5 +142,25 @@ func seedBundles(ctx context.Context, tx *ent.Tx) error {
 		log.Printf("  bundle: %s (%s, %d products)", b.name, b.code, len(b.products))
 	}
 
+	return nil
+}
+
+// orderingBundleID is the retired "ordering" bundle row.
+var orderingBundleID = uuid.MustParse("20000000-0000-0000-0000-000000000001")
+
+// retireOrderingBundle switches off the old ordering bundle row (kept, not deleted, so nothing that
+// ever pointed at it breaks). Idempotent: a missing or already-off row is left alone.
+func retireOrderingBundle(ctx context.Context, tx *ent.Tx) error {
+	n, err := tx.Bundle.Update().
+		Where(bundle.IDEQ(orderingBundleID), bundle.IsActiveEQ(true)).
+		SetIsActive(false).
+		SetIsDefault(false).
+		Save(ctx)
+	if err != nil {
+		return fmt.Errorf("retire ordering bundle: %w", err)
+	}
+	if n > 0 {
+		log.Printf("  bundle: ordering retired")
+	}
 	return nil
 }

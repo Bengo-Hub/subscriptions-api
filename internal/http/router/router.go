@@ -196,6 +196,9 @@ func New(
 				r.Delete("/upgrade-trial", subscriptionHandler.EndUpgradeTrial)
 				// Cancel a plan change waiting for the next renewal date.
 				r.Delete("/plan-change", subscriptionHandler.CancelPlanChange)
+				// Remove an add-on at the end of the period (same access as the plan change above;
+				// adding one is POST / with the other service's plan_code).
+				r.Delete("/add-ons/{product_code}", subscriptionHandler.RemoveAddOn)
 			})
 
 			// Billing

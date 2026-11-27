@@ -42,6 +42,23 @@ type invoicePreviewResponse struct {
 	CreditsAvailable  int               `json:"credits_available_kes"`
 	CreditsToApply    int               `json:"credits_to_apply_kes"`
 	EstimatedTotalKes float64           `json:"estimated_total_kes"`
+	// PlanAddOns are the other services' plans billed with the next renewal (one line each, at
+	// the share the main plan does not already include, for the whole main billing cycle).
+	// PlanAddOnsTotalKes is their sum before VAT; it is NOT in estimated_total_kes, so a client
+	// adds the two when this field is present.
+	PlanAddOns         []planAddOnLineItem `json:"plan_addons"`
+	PlanAddOnsTotalKes float64             `json:"plan_addons_total_kes"`
+}
+
+type planAddOnLineItem struct {
+	ProductCode  string  `json:"product_code"`
+	PlanCode     string  `json:"plan_code"`
+	PlanName     string  `json:"plan_name"`
+	FullPrice    float64 `json:"full_price"`
+	CoveredShare float64 `json:"covered_share"`
+	MonthlyKes   float64 `json:"monthly_kes"`
+	Months       int     `json:"months"`
+	TotalKes     float64 `json:"total_kes"`
 }
 
 // InvoicePreview returns the projected next billing amount breakdown.
@@ -161,6 +178,20 @@ func (h *BillingHandler) InvoicePreview(w http.ResponseWriter, r *http.Request) 
 	}
 	preview.CreditsToApply = creditsToApply
 	preview.EstimatedTotalKes = gross - float64(creditsToApply)
+
+	preview.PlanAddOns = []planAddOnLineItem{}
+	if lines, aerr := subscriptions.AddOnRenewalLines(ctx, h.client, sub); aerr != nil {
+		h.log.Warn("invoice preview: add-on lines failed", zap.Error(aerr))
+	} else {
+		for _, l := range lines {
+			preview.PlanAddOns = append(preview.PlanAddOns, planAddOnLineItem{
+				ProductCode: l.ProductCode, PlanCode: l.Plan.PlanCode, PlanName: l.Plan.Name,
+				FullPrice: l.Share.FullPrice, CoveredShare: l.Share.CoveredShare,
+				MonthlyKes: l.Share.ChargedPrice, Months: l.Months, TotalKes: l.Total,
+			})
+			preview.PlanAddOnsTotalKes += l.Total
+		}
+	}
 
 	writeJSON(w, http.StatusOK, preview)
 }

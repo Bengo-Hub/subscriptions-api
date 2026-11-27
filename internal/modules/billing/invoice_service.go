@@ -173,6 +173,22 @@ func (s *InvoiceService) buildLines(ctx context.Context, sub *ent.TenantSubscrip
 	lines = append(lines, tierLines...)
 	taxable += tierTaxable
 
+	// Add-ons renew with the main plan: one line per billed add-on, at the share of its plan the
+	// main plan billed here does not already include, for every month of the main cycle.
+	addOnLines, aerr := subscriptions.AddOnRenewalLines(ctx, s.orm, sub)
+	if aerr != nil {
+		s.log.Warn("invoice: add-on lines failed", zap.String("tenant_id", sub.TenantID.String()), zap.Error(aerr))
+	}
+	for _, l := range addOnLines {
+		lines = append(lines, map[string]any{
+			"description": subscriptions.AddOnLineDescription(l, string(sub.BillingCycle)),
+			"quantity":    l.Months,
+			"unit_price":  l.Share.ChargedPrice,
+			"tax_rate":    s.vatRate,
+		})
+		taxable += l.Total
+	}
+
 	// Active custom addons
 	addons, err := s.orm.CustomAddon.Query().
 		Where(customaddon.TenantIDEQ(sub.TenantID), customaddon.StatusEQ(customaddon.StatusActive)).

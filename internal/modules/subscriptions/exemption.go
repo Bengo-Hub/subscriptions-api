@@ -137,6 +137,7 @@ func (s *Service) exemptResult(ctx context.Context, tenantID uuid.UUID) *Subscri
 		IsPerpetual:        true,
 		Exempt:             true,
 		ActiveServiceTags:  s.allServiceTags(ctx),
+		AddOns:             []AddOnInfo{},
 	}
 	// An exempt tenant can still carry a real TenantSubscription row purely for CLASSIFICATION/
 	// PRESENTATION purposes (facility_type -> hospital-ui's adaptive nav; plan code/name for

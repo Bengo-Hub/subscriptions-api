@@ -18,10 +18,12 @@ func TestPowerSuitePlansGrantNoAICredits(t *testing.T) {
 	}
 }
 
-// Free MarketFlow chat turns on PowerSuite (owner, 2026-11-14): Basic none (no CRM block), Pro the
-// same as MarketFlow Growth (60), Gold the same as MarketFlow Business (300).
+// Free MarketFlow chat turns on PowerSuite (owner, 2026-11-14): Basic gets MarketFlow Starter's
+// (it includes Starter since 27 November 2026), Pro the same as MarketFlow Growth (60), Gold the
+// same as MarketFlow Business (300).
 func TestPowerSuiteChatTurnsPerTier(t *testing.T) {
-	want := map[int]int{1: 0, 2: 60, 3: 300}
+	starterTurns, _ := marketflowPlanLimits(marketflowStarterTier())["chat_turns_daily"].(int)
+	want := map[int]int{1: starterTurns, 2: 60, 3: 300}
 	for tier, turns := range want {
 		for _, fam := range useCaseFamilies {
 			got, ok := useCaseSuiteLimits(fam.key, tier)["chat_turns_daily"]

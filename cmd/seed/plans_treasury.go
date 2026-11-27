@@ -35,7 +35,8 @@ func treasuryPlanFeatures(tier int) []string {
 	if tier >= 3 {
 		f = unionFeatures(f, []string{"multi_currency", "equity_payouts", "api_access", "webhooks", "custom_integrations"})
 	}
-	return f
+	// MarketFlow Starter comes with every treasury tier (owner, 27 November 2026).
+	return withMarketflowStarter(f)
 }
 
 // treasuryPlanLimits: -1 is unlimited (treasury-api reads 0 as unlimited too, so a limit is never
@@ -44,17 +45,20 @@ func treasuryPlanFeatures(tier int) []string {
 // beneficiary (one per registry on Hadia). max_transactions_per_month is metered on
 // pos.sale.finalized, which a treasury-only tenant never emits, so it is informational here.
 func treasuryPlanLimits(tier int) map[string]any {
+	var own map[string]any
 	switch tier {
 	case 1:
-		return map[string]any{"max_users": 3, "max_wallets": 3, "max_payment_links": 50, "max_currencies": 1,
+		own = map[string]any{"max_users": 3, "max_wallets": 3, "max_payment_links": 50, "max_currencies": 1,
 			"max_transactions_per_month": 2000}
 	case 2:
-		return map[string]any{"max_users": 10, "max_wallets": -1, "max_payment_links": -1, "max_currencies": 1,
+		own = map[string]any{"max_users": 10, "max_wallets": -1, "max_payment_links": -1, "max_currencies": 1,
 			"max_bulk_payout_rows": 1000, "max_transactions_per_month": -1}
 	default:
-		return map[string]any{"max_users": 25, "max_wallets": -1, "max_payment_links": -1, "max_currencies": 5,
+		own = map[string]any{"max_users": 25, "max_wallets": -1, "max_payment_links": -1, "max_currencies": 5,
 			"max_bulk_payout_rows": -1, "max_transactions_per_month": -1}
 	}
+	// The MarketFlow Starter limits that come with the Starter features.
+	return withMarketflowStarterLimits(own)
 }
 
 type treasuryTier struct {

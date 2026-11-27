@@ -144,11 +144,18 @@ func suspendDormant(ctx context.Context, log *zap.Logger, orm *ent.Client, svc *
 		if err != nil {
 			continue
 		}
-		if _, err := tx.TenantSubscription.UpdateOneID(sub.ID).
+		suspended, err := tx.TenantSubscription.UpdateOneID(sub.ID).
 			SetStatus(tenantsubscription.StatusSUSPENDED).
 			SetPendingPurge(true).
-			Save(ctx); err != nil {
+			Save(ctx)
+		if err != nil {
 			_ = tx.Rollback()
+			continue
+		}
+		// Add-ons are suspended with the account (the DORMANT warning pass above leaves them on).
+		if err := svc.SyncAddOnsWithMainTx(ctx, tx, suspended); err != nil {
+			_ = tx.Rollback()
+			log.Warn("dormancy: add-ons not suspended", zap.String("tenant_id", sub.TenantID.String()), zap.Error(err))
 			continue
 		}
 		svc.WriteOutboxEventPublic(ctx, tx, sub.TenantID, "subscription", sub.ID, "dormancy.suspended", map[string]any{

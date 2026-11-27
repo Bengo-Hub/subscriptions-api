@@ -302,7 +302,7 @@ func hospSuiteFeatures(tier int) []string {
 			"rfqs", "procurement_contracts", "events_module", "report_menu_engineering",
 		)
 	}
-	return unionFeatures(f)
+	return withMarketflowStarter(unionFeatures(f))
 }
 
 // dukaSuiteFeatures — Retail family (shops, supermarkets, hardware, boutiques).
@@ -323,7 +323,7 @@ func dukaSuiteFeatures(tier int) []string {
 	if tier >= 3 {
 		f = append(f, "rfqs", "procurement_contracts", "report_menu_engineering")
 	}
-	return unionFeatures(f)
+	return withMarketflowStarter(unionFeatures(f))
 }
 
 // dawaSuiteFeatures — Pharmacy family (chemists, pharmacies, dispensaries, agrovets).
@@ -348,14 +348,14 @@ func dawaSuiteFeatures(tier int) []string {
 			"low_stock_alerts", "stock_alerts", "report_stock_reconciliation",
 		)
 	}
-	return unionFeatures(f)
+	return withMarketflowStarter(unionFeatures(f))
 }
 
 // suiteServicesText names the services a tier opens, for the plan description.
 func suiteServicesText(tier int) string {
 	switch {
 	case tier < 2:
-		return "POS, inventory and basic books"
+		return "POS, inventory, basic books and MarketFlow Starter"
 	case tier < 3:
 		return "POS, inventory, books, online ordering, logistics and CRM"
 	}
@@ -395,6 +395,9 @@ func useCaseSuiteLimits(family string, tier int) map[string]any {
 	if turns := powerSuiteChatTurnsDaily(tier); turns > 0 {
 		base["chat_turns_daily"] = turns
 	}
+	// Every tier includes MarketFlow Starter (owner, 27 November 2026), so tier 1 carries the
+	// Starter CRM limits and chat turns; higher tiers keep their own, larger values.
+	base = withMarketflowStarterLimits(base)
 	// Autopilot agents of the matching MarketFlow tier (psMarketflowTier); no AI credits.
 	base = mergeLimits(base, psAutopilotLimits(tier))
 	switch family {

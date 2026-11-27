@@ -76,11 +76,12 @@ func psTier(tier int) int {
 
 // erpSuiteFeatures / erpSuiteLimits are the FULL-SUITE feature/limit sets for an ERP
 // tier: the PowerSuite union at the clamped tier merged with the ERP module set.
+// Every ERP tier, monthly and one-time, includes MarketFlow Starter (owner, 27 November 2026).
 func erpSuiteFeatures(tier int) []string {
-	return unionFeatures(powerSuiteFeatures(psTier(tier)), erpFeatures(tier))
+	return withMarketflowStarter(unionFeatures(powerSuiteFeatures(psTier(tier)), erpFeatures(tier)))
 }
 func erpSuiteLimits(tier int) map[string]any {
-	return mergeLimits(powerSuiteLimits(psTier(tier)), erpLimits(tier))
+	return withMarketflowStarterLimits(mergeLimits(powerSuiteLimits(psTier(tier)), erpLimits(tier)))
 }
 
 // unionFeatures merges feature-code slices, preserving order and dropping duplicates.

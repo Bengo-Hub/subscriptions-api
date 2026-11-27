@@ -364,6 +364,11 @@ func New(ctx context.Context) (*App, error) {
 			}
 		}()
 	})
+	// An add-on taken mid-period bills the prorated rest of the period on its own invoice. It runs
+	// in the request (bounded by the caller's timeout) so the response can carry the payment.
+	subscriptionSvc.SetAddOnInvoicer(func(ctx context.Context, sub *ent.TenantSubscription, bill subscriptions.AddOnBill) (*subscriptions.AddOnPayment, error) {
+		return invoiceSvc.InvoiceAddOn(ctx, sub, bill)
+	})
 	creditsHandler := handlers.NewCreditsHandler(log, creditsSvc, cfg.Security.APIKey)
 
 	// Feature catalog handler (platform-wide feature/limit registry for the plan builder)
