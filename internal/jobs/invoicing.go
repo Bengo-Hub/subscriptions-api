@@ -9,6 +9,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/bengobox/subscription-service/internal/ent"
+	"github.com/bengobox/subscription-service/internal/ent/predicate"
 	"github.com/bengobox/subscription-service/internal/ent/tenantsubscription"
 	"github.com/bengobox/subscription-service/internal/modules/billing"
 	"github.com/bengobox/subscription-service/internal/modules/subscriptions"
@@ -17,6 +18,23 @@ import (
 // InvoiceLeadDays is how many days before period end a subscription invoice is generated
 // and emailed, so tenants can pay early (the next cycle then stacks onto the current end).
 const InvoiceLeadDays = 7
+
+// invoiceDue matches subscriptions to invoice now: a paid period ending within the lead window,
+// and a trial only once it is over (owner 2026-11-29: no invoice during a trial). Every trial path
+// keeps current_period_end equal to trial_ends_at, so an ended trial is invoiced in the next hourly
+// run, while the expiry job's grace days give the tenant time to pay.
+func invoiceDue(now, windowEnd time.Time) predicate.TenantSubscription {
+	return tenantsubscription.Or(
+		tenantsubscription.And(
+			tenantsubscription.StatusEQ(tenantsubscription.StatusACTIVE),
+			tenantsubscription.CurrentPeriodEndLTE(windowEnd),
+		),
+		tenantsubscription.And(
+			tenantsubscription.StatusEQ(tenantsubscription.StatusTRIAL),
+			tenantsubscription.CurrentPeriodEndLTE(now),
+		),
+	)
+}
 
 // StartInvoiceJob generates subscription invoices ~InvoiceLeadDays before expiry for paid
 // plans. Runs hourly (offset 45m to avoid contending with the expiry/renewal jobs).
@@ -65,11 +83,8 @@ func generateUpcomingInvoices(ctx context.Context, log *zap.Logger, orm *ent.Cli
 	windowEnd := now.AddDate(0, 0, InvoiceLeadDays)
 
 	upcoming, err := orm.TenantSubscription.Query().
-		// A paid-plan trial is invoiced before it ends just like a period end: every trial path
-		// keeps current_period_end equal to trial_ends_at, so the due date is the trial end.
 		Where(
-			tenantsubscription.StatusIn(tenantsubscription.StatusACTIVE, tenantsubscription.StatusTRIAL),
-			tenantsubscription.CurrentPeriodEndLTE(windowEnd),
+			invoiceDue(now, windowEnd),
 			notPerpetual(), // one-time/perpetual licenses are invoiced once at purchase, never recurring
 		).
 		WithPlan().
