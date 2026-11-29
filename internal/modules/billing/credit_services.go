@@ -59,6 +59,10 @@ type MeteredService struct {
 	Explainer string
 }
 
+// CreditCurrency is the currency every credit bundle, tier and overage price is set and charged
+// in (the price_kes fields). The catalog states it so callers never assume it.
+const CreditCurrency = "KES"
+
 // CreditBundle is a purchasable pack of units.
 type CreditBundle struct {
 	Code     string  `json:"code"`

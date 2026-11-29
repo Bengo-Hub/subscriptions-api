@@ -367,7 +367,7 @@ func (s *Service) autoTopupOne(ctx context.Context, ps *ent.ProductSubscription,
 	meta["net_kes"], meta["vat_rate"], meta["vat_kes"] = offer.PriceKES, rate, vat
 	email, _ := sub.Metadata["billing_email"].(string)
 	req := map[string]any{
-		"amount": total, "currency": "KES", "payment_method": "pending",
+		"amount": total, "currency": billing.CreditCurrency, "payment_method": "pending",
 		"reference_id":   fmt.Sprintf("AUTOTOP-%s-%s-%s", strings.ToUpper(sub.TenantID.String()[:8]), spec.Code, day),
 		"reference_type": RefTypeCreditPurchase, "source_service": "subscriptions",
 		"description": offer.Label, "customer_email": email, "metadata": meta,

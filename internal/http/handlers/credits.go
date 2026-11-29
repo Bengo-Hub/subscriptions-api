@@ -136,7 +136,8 @@ func (h *CreditsHandler) tenant(w http.ResponseWriter, r *http.Request) (uuid.UU
 // @Success 200 {object} map[string]any
 // @Router /credits/catalog [get]
 func (h *CreditsHandler) Catalog(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"services": credits.Catalog()})
+	// currency is the one all prices in the list are in (billing.CreditCurrency).
+	writeJSON(w, http.StatusOK, map[string]any{"services": credits.Catalog(), "currency": billing.CreditCurrency})
 }
 
 // List godoc

@@ -156,7 +156,7 @@ func (s *Service) InitiatePurchase(ctx context.Context, in PurchaseInput) (map[s
 // to pay on the pay page), or an M-Pesa prompt to in.Phone when one is given.
 func purchaseIntentRequest(in PurchaseInput, offer PurchaseOffer, total float64, meta map[string]any) map[string]any {
 	req := map[string]any{
-		"amount": total, "currency": "KES", "payment_method": "pending",
+		"amount": total, "currency": billing.CreditCurrency, "payment_method": "pending",
 		"reference_id":   subscriptions.NewPurchaseReference("CRED", in.TenantID, offer.Service.Code),
 		"reference_type": RefTypeCreditPurchase, "source_service": "subscriptions",
 		"description": offer.Label, "callback_url": in.ReturnURL,
