@@ -121,10 +121,16 @@ func parsePlanCodeAndQuantity(metadata map[string]any) (planCode string, quantit
 // tenant, denormalizing storage/features from the given plan. Extracted from
 // what used to be EmailLicenseHandler.PurchaseEmailLicenses's own transaction
 // so both the Treasury webhook and the treasury.payment.succeeded NATS
-// consumer can call it once payment is actually confirmed — callers are
-// responsible for their own idempotency check (the intent ID) before calling
-// this, since calling it twice for the same intent would double-provision.
-func (s *Service) FulfillEmailLicensePurchase(ctx context.Context, tenantID uuid.UUID, planCode string, quantity int) ([]*ent.EmailLicense, error) {
+// consumer can call it once payment is actually confirmed.
+//
+// Idempotent per payment intent: each seat's id is derived from the intent id
+// and its index, so when the webhook and the NATS consumer both deliver the
+// same payment (or either one is redelivered) the second insert hits the
+// primary key, the transaction rolls back and nothing is granted twice.
+func (s *Service) FulfillEmailLicensePurchase(ctx context.Context, tenantID, intentID uuid.UUID, planCode string, quantity int) ([]*ent.EmailLicense, error) {
+	if intentID == uuid.Nil {
+		return nil, fmt.Errorf("payment intent id is required to fulfil an email licence purchase")
+	}
 	if quantity <= 0 {
 		return nil, fmt.Errorf("quantity must be positive, got %d", quantity)
 	}
@@ -178,6 +184,8 @@ func (s *Service) FulfillEmailLicensePurchase(ctx context.Context, tenantID uuid
 	created := make([]*ent.EmailLicense, 0, quantity)
 	for i := 0; i < quantity; i++ {
 		lic, err := tx.EmailLicense.Create().
+			SetID(EmailLicenseSeatID(intentID, i)).
+			SetMetadata(map[string]any{"purchase_intent_id": intentID.String()}).
 			SetTenantSubscriptionID(tenantSub.ID).
 			SetProductSubscriptionID(prodSub.ID).
 			SetEmailPlanID(plan.ID).
@@ -187,6 +195,11 @@ func (s *Service) FulfillEmailLicensePurchase(ctx context.Context, tenantID uuid
 			Save(ctx)
 		if err != nil {
 			_ = tx.Rollback()
+			if ent.IsConstraintError(err) {
+				s.log.Info("email licence purchase already fulfilled, skipping",
+					zap.String("tenant_id", tenantID.String()), zap.String("intent_id", intentID.String()))
+				return nil, nil
+			}
 			return nil, fmt.Errorf("create email license: %w", err)
 		}
 		created = append(created, lic)
@@ -260,4 +273,12 @@ func (s *Service) ExpireDueLicenses(ctx context.Context, log *zap.Logger) (int, 
 		expired++
 	}
 	return expired, nil
+}
+
+// emailLicenseSeatNamespace scopes the deterministic seat ids below.
+var emailLicenseSeatNamespace = uuid.MustParse("6f1d7c1e-2b44-4f0e-9c8a-3e5d2a9b7c10")
+
+// EmailLicenseSeatID is the stable id of seat index i bought by a payment intent.
+func EmailLicenseSeatID(intentID uuid.UUID, i int) uuid.UUID {
+	return uuid.NewSHA1(emailLicenseSeatNamespace, []byte(fmt.Sprintf("%s/%d", intentID, i)))
 }

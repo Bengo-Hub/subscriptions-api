@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	eventslib "github.com/Bengo-Hub/shared-events"
 	"github.com/bengobox/subscription-service/internal/ent/emaillicense"
@@ -81,6 +82,27 @@ func (s *Service) handleAuthUserCreated(msg *nats.Msg) {
 		return
 	}
 
+	// Only an address on one of this tenant's VERIFIED custom domains gets a
+	// seat automatically. A personal address (gmail.com) or a shared-domain
+	// address would otherwise burn a paid seat on a mailbox nobody asked for,
+	// or collide with another tenant's user of the same name.
+	address, _, domain, addrErr := NormalizeMailboxAddress(p.Email)
+	if addrErr != nil {
+		_ = tx.Rollback()
+		return
+	}
+	if ok, derr := TenantVerifiedDomain(ctx, tx.Client(), tenantSub.ID, domain); derr != nil || !ok {
+		_ = tx.Rollback()
+		return
+	}
+	if taken, terr := MailboxAddressTaken(ctx, tx.Client(), address, uuid.Nil); terr != nil || taken {
+		_ = tx.Rollback()
+		if terr != nil {
+			s.log.Warn("auth.user.created: mailbox ownership check failed", zap.Error(terr))
+		}
+		return
+	}
+
 	// Assign the first AVAILABLE license, if any — a tenant that hasn't
 	// purchased/has exhausted its email seats is equally common; nothing to
 	// do, not an error.
@@ -94,8 +116,9 @@ func (s *Service) handleAuthUserCreated(msg *nats.Msg) {
 
 	userID, parseErr := uuid.Parse(p.UserID)
 	update := tx.EmailLicense.UpdateOneID(lic.ID).
-		SetAssignedToEmail(p.Email).
-		SetStatus("ASSIGNED")
+		SetAssignedToEmail(address).
+		SetStatus("ASSIGNED").
+		SetAssignedAt(time.Now().UTC())
 	if parseErr == nil {
 		update = update.SetAssignedToUserID(userID)
 	}
@@ -108,8 +131,8 @@ func (s *Service) handleAuthUserCreated(msg *nats.Msg) {
 
 	s.writeOutboxEvent(ctx, tx, tenantID, "email", lic.ID, "license.assigned", map[string]any{
 		"license_id":        lic.ID.String(),
-		"assigned_to_email": p.Email,
-		"domain":            "codevertexafrica.com",
+		"assigned_to_email": address,
+		"domain":            domain,
 		"storage_quota_gb":  updated.StorageQuotaGB,
 	})
 

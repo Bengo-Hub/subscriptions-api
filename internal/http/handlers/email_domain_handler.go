@@ -16,6 +16,7 @@ import (
 	"github.com/bengobox/subscription-service/internal/ent"
 	"github.com/bengobox/subscription-service/internal/ent/emaillicense"
 	"github.com/bengobox/subscription-service/internal/ent/tenantemaildomain"
+	"github.com/bengobox/subscription-service/internal/modules/subscriptions"
 )
 
 // Self-service custom-domain onboarding (plan Part 1.3). Split from
@@ -165,6 +166,9 @@ func (h *EmailLicenseHandler) ListEmailDomains(w http.ResponseWriter, r *http.Re
 // to provision the domain in Stalwart, then persists the returned DNS records
 // as a PENDING_DNS row for the tenant to publish and verify.
 func (h *EmailLicenseHandler) CreateEmailDomain(w http.ResponseWriter, r *http.Request) {
+	if !h.requireEmailAdmin(w, r) {
+		return
+	}
 	tenantID, ok := h.tenantID(r)
 	if !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "tenant context required"})
@@ -225,6 +229,9 @@ func (h *EmailLicenseHandler) CreateEmailDomain(w http.ResponseWriter, r *http.R
 // tenant's own DNS, so "verification" means confirming what they've actually
 // published, not anything Stalwart-side.
 func (h *EmailLicenseHandler) VerifyEmailDomain(w http.ResponseWriter, r *http.Request) {
+	if !h.requireEmailAdmin(w, r) {
+		return
+	}
 	domainRowID, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid domain id"})
@@ -275,7 +282,7 @@ func (h *EmailLicenseHandler) VerifyEmailDomain(w http.ResponseWriter, r *http.R
 
 // platformSharedDomain is the shared Codevertex-hosted domain every tenant
 // may assign licenses on regardless of custom-domain onboarding status.
-const platformSharedDomain = "codevertexafrica.com"
+const platformSharedDomain = subscriptions.PlatformSharedEmailDomain
 
 // emailDomainAllowed enforces the domain gate for AssignEmailLicense: the
 // target address's domain must be the shared platform domain, or one of

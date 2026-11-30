@@ -227,7 +227,7 @@ func (c *TreasuryPaymentConsumer) handle(ctx context.Context, msg *nats.Msg) err
 				c.log.Error("failed to read email license purchase intent metadata", zap.String("tenant_id", tenantIDStr), zap.Error(merr))
 				return merr
 			}
-			if _, ferr := c.svc.FulfillEmailLicensePurchase(ctx, tenantID, planCode, quantity); ferr != nil {
+			if _, ferr := c.svc.FulfillEmailLicensePurchase(ctx, tenantID, intentID, planCode, quantity); ferr != nil {
 				c.log.Error("failed to fulfill email license purchase", zap.String("tenant_id", tenantIDStr), zap.Error(ferr))
 				return ferr
 			}

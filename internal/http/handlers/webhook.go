@@ -195,7 +195,7 @@ func (h *WebhookHandler) fulfillEmailLicensePurchase(ctx context.Context, tenant
 	if err != nil {
 		return err
 	}
-	_, err = h.svc.FulfillEmailLicensePurchase(ctx, tenantID, planCode, quantity)
+	_, err = h.svc.FulfillEmailLicensePurchase(ctx, tenantID, intentID, planCode, quantity)
 	return err
 }
 

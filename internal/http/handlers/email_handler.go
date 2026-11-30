@@ -5,12 +5,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
 	httpware "github.com/Bengo-Hub/httpware"
+	authclient "github.com/Bengo-Hub/shared-auth-client"
 	serviceclient "github.com/Bengo-Hub/shared-service-client"
 
 	"github.com/bengobox/subscription-service/internal/ent"
@@ -141,6 +145,9 @@ type purchaseLicensesInput struct {
 // Service.FulfillEmailLicensePurchase, called from the Treasury webhook/NATS
 // consumer (webhook.go / payment_consumer.go), never from this handler.
 func (h *EmailLicenseHandler) PurchaseEmailLicenses(w http.ResponseWriter, r *http.Request) {
+	if !h.requireEmailAdmin(w, r) {
+		return
+	}
 	tenantID, ok := h.tenantID(r)
 	if !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "tenant context required"})
@@ -206,14 +213,185 @@ type assignLicenseInput struct {
 }
 
 // AssignEmailLicense handles PUT /api/v1/email/licenses/{id}/assign.
+//
+// Rules, each one closing a gap found on 2026-11-30:
+//   - the address is required and normalised to lower case;
+//   - only an AVAILABLE licence can be assigned (re-sending the same address
+//     to an already ASSIGNED licence is an idempotent retry);
+//   - the address must not be held by any other licence in any tenant, must
+//     not be a reserved platform role address, and must not already exist in
+//     Stalwart, so a tenant can never take over (and later suspend) a mailbox
+//     that belongs to someone else;
+//   - the event is "license.assigned" (it was "license.ASSIGNED", which the
+//     provisioner ignored) and carries the address's real domain.
 func (h *EmailLicenseHandler) AssignEmailLicense(w http.ResponseWriter, r *http.Request) {
-	h.transition(w, r, "ASSIGNED", func(ctx *ent.EmailLicenseUpdateOne, in assignLicenseInput) *ent.EmailLicenseUpdateOne {
-		return ctx.SetAssignedToEmail(in.Email).SetStatus("ASSIGNED")
+	if !h.requireEmailAdmin(w, r) {
+		return
+	}
+	licenseID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid license id"})
+		return
+	}
+	tenantID, ok := h.tenantID(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "tenant context required"})
+		return
+	}
+
+	var in assignLicenseInput
+	_ = json.NewDecoder(r.Body).Decode(&in)
+	address, localPart, domain, err := subscriptions.NormalizeMailboxAddress(in.Email)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "a valid email address is required"})
+		return
+	}
+	in.NotifyEmail = strings.TrimSpace(in.NotifyEmail)
+
+	ctx := r.Context()
+
+	// Domain gate: the shared platform domain, or one of the tenant's own
+	// VERIFIED custom domains, never an unverified or unowned domain.
+	if allowed, reason := h.emailDomainAllowed(ctx, tenantID, address); !allowed {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": reason})
+		return
+	}
+	if subscriptions.IsReservedSharedAddress(localPart, domain) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": fmt.Sprintf("%s is reserved for the platform, choose another address", address)})
+		return
+	}
+
+	tenantSubID, err := h.resolveTenantSubscriptionID(ctx, h.client, tenantID)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "license not found"})
+		return
+	}
+	lic, err := h.client.EmailLicense.Query().
+		Where(emaillicense.ID(licenseID), emaillicense.TenantSubscriptionIDEQ(tenantSubID)).
+		Only(ctx)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "license not found"})
+		return
+	}
+	sameAddressRetry := lic.Status == emaillicense.StatusASSIGNED && lic.AssignedToEmail != nil && strings.EqualFold(*lic.AssignedToEmail, address)
+	if lic.Status != emaillicense.StatusAVAILABLE && !sameAddressRetry {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": fmt.Sprintf("licence is %s; only an available licence can be assigned", lic.Status)})
+		return
+	}
+
+	taken, err := subscriptions.MailboxAddressTaken(ctx, h.client, address, licenseID)
+	if err != nil {
+		h.log.Error("check mailbox address ownership failed", zap.Error(err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+		return
+	}
+	if taken {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": fmt.Sprintf("%s is already in use", address)})
+		return
+	}
+	if !sameAddressRetry {
+		exists, err := h.mailboxExists(ctx, address)
+		if err != nil {
+			h.log.Warn("mailbox existence check failed, refusing assignment", zap.String("email", address), zap.Error(err))
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "the mail server could not be reached, try again shortly"})
+			return
+		}
+		if exists {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": fmt.Sprintf("%s already exists on the mail server", address)})
+			return
+		}
+	}
+
+	tx, err := h.client.Tx(ctx)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+		return
+	}
+	update := tx.EmailLicense.UpdateOneID(licenseID).
+		SetAssignedToEmail(address).
+		SetStatus(emaillicense.StatusASSIGNED)
+	if !sameAddressRetry {
+		update = update.SetAssignedAt(time.Now().UTC())
+	}
+	if in.NotifyEmail != "" {
+		meta := map[string]any{}
+		for k, v := range lic.Metadata {
+			meta[k] = v
+		}
+		meta["notify_email"] = in.NotifyEmail
+		update = update.SetMetadata(meta)
+	}
+	updated, err := update.Save(ctx)
+	if err != nil {
+		_ = tx.Rollback()
+		h.log.Error("assign email license failed", zap.Error(err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+		return
+	}
+
+	h.subSvc.WriteOutboxEventPublic(ctx, tx, tenantID, "email", licenseID, "license.assigned", map[string]any{
+		"license_id":        licenseID.String(),
+		"assigned_to_email": address,
+		"domain":            domain,
+		"storage_quota_gb":  updated.StorageQuotaGB,
+		"notify_email":      in.NotifyEmail,
 	})
+
+	if err := tx.Commit(); err != nil {
+		h.log.Error("commit email license assignment failed", zap.Error(err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
 }
+
+// mailboxExists asks email-provisioner whether Stalwart already has an account
+// with this exact address. Any failure is returned so the caller fails closed.
+func (h *EmailLicenseHandler) mailboxExists(ctx context.Context, address string) (bool, error) {
+	if h.emailProvisionerClient == nil {
+		return false, fmt.Errorf("email-provisioner client not configured")
+	}
+	resp, err := h.emailProvisionerClient.Get(ctx, "/internal/mailboxes/"+url.PathEscape(address), h.provisionerHeaders())
+	if err != nil {
+		return false, err
+	}
+	if !resp.IsSuccess() {
+		return false, fmt.Errorf("email-provisioner returned HTTP %d", resp.StatusCode)
+	}
+	var out struct {
+		Exists bool `json:"exists"`
+	}
+	if err := resp.DecodeJSON(&out); err != nil {
+		return false, err
+	}
+	return out.Exists, nil
+}
+
+// requireEmailAdmin allows only the platform owner, a tenant admin (the
+// "admin" or "superuser" role auth-api issues to tenant owners), or a user
+// granted email.licenses.manage, to buy or change mailboxes. Before
+// 2026-11-30 any signed-in tenant member could suspend or expire a mailbox.
+func (h *EmailLicenseHandler) requireEmailAdmin(w http.ResponseWriter, r *http.Request) bool {
+	if httpware.IsPlatformOwner(r.Context()) {
+		return true
+	}
+	if claims, ok := authclient.ClaimsFromContext(r.Context()); ok && claims != nil {
+		if claims.HasAnyRole("admin", "superuser", "superusers") || claims.HasPermission(EmailLicensesManagePermission) {
+			return true
+		}
+	}
+	writeJSON(w, http.StatusForbidden, map[string]string{"error": "only an organisation admin can manage email licences"})
+	return false
+}
+
+// EmailLicensesManagePermission lets a non-admin role manage email licences.
+const EmailLicensesManagePermission = "email.licenses.manage"
 
 // UnassignEmailLicense handles PUT /api/v1/email/licenses/{id}/unassign.
 func (h *EmailLicenseHandler) UnassignEmailLicense(w http.ResponseWriter, r *http.Request) {
+	if !h.requireEmailAdmin(w, r) {
+		return
+	}
 	licenseID, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid license id"})
@@ -263,6 +441,7 @@ func (h *EmailLicenseHandler) UnassignEmailLicense(w http.ResponseWriter, r *htt
 	h.subSvc.WriteOutboxEventPublic(ctx, tx, tenantID, "email", licenseID, "license.unassigned", map[string]any{
 		"license_id":        licenseID.String(),
 		"assigned_to_email": previousEmail,
+		"domain":            licenceEmailDomain(previousEmail),
 	})
 
 	if err := tx.Commit(); err != nil {
@@ -282,6 +461,9 @@ type upgradeLicenseInput struct {
 // storage_quota_gb/features_json from the new plan (mirrors PurchaseEmailLicenses'
 // denormalization at creation time), leaves status/assignment untouched.
 func (h *EmailLicenseHandler) UpgradeEmailLicense(w http.ResponseWriter, r *http.Request) {
+	if !h.requireEmailAdmin(w, r) {
+		return
+	}
 	licenseID, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid license id"})
@@ -346,7 +528,7 @@ func (h *EmailLicenseHandler) UpgradeEmailLicense(w http.ResponseWriter, r *http
 	h.subSvc.WriteOutboxEventPublic(ctx, tx, tenantID, "email", licenseID, "license.upgraded", map[string]any{
 		"license_id":        licenseID.String(),
 		"assigned_to_email": lic.AssignedToEmail,
-		"domain":            "codevertexafrica.com",
+		"domain":            licenceEmailDomain(lic.AssignedToEmail),
 		"storage_quota_gb":  updated.StorageQuotaGB,
 		"plan_code":         newPlan.Code,
 	})
@@ -372,6 +554,9 @@ type suspendLicenseInput struct {
 // stops being unreachable. Never touches inbound delivery/mailbox read —
 // that's enforced downstream in email-provisioner's Stalwart client, not here.
 func (h *EmailLicenseHandler) SuspendEmailLicense(w http.ResponseWriter, r *http.Request) {
+	if !h.requireEmailAdmin(w, r) {
+		return
+	}
 	licenseID, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid license id"})
@@ -426,7 +611,7 @@ func (h *EmailLicenseHandler) SuspendEmailLicense(w http.ResponseWriter, r *http
 	h.subSvc.WriteOutboxEventPublic(ctx, tx, tenantID, "email", licenseID, "license.suspended", map[string]any{
 		"license_id":        licenseID.String(),
 		"assigned_to_email": lic.AssignedToEmail,
-		"domain":            "codevertexafrica.com",
+		"domain":            licenceEmailDomain(lic.AssignedToEmail),
 		"suspend_reason":    in.Reason,
 	})
 
@@ -444,6 +629,9 @@ func (h *EmailLicenseHandler) SuspendEmailLicense(w http.ResponseWriter, r *http
 // detection (a periodic scan for expires_at < now()) is separate, unbuilt
 // work, not implied by wiring this transition (plan §13.2).
 func (h *EmailLicenseHandler) ExpireEmailLicense(w http.ResponseWriter, r *http.Request) {
+	if !h.requireEmailAdmin(w, r) {
+		return
+	}
 	licenseID, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid license id"})
@@ -491,7 +679,7 @@ func (h *EmailLicenseHandler) ExpireEmailLicense(w http.ResponseWriter, r *http.
 	h.subSvc.WriteOutboxEventPublic(ctx, tx, tenantID, "email", licenseID, "license.expired", map[string]any{
 		"license_id":        licenseID.String(),
 		"assigned_to_email": lic.AssignedToEmail,
-		"domain":            "codevertexafrica.com",
+		"domain":            licenceEmailDomain(lic.AssignedToEmail),
 	})
 
 	if err := tx.Commit(); err != nil {
@@ -499,103 +687,6 @@ func (h *EmailLicenseHandler) ExpireEmailLicense(w http.ResponseWriter, r *http.
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
-	writeJSON(w, http.StatusOK, updated)
-}
-
-// transition is the shared assign/upgrade path: loads the license (tenant-scoped),
-// applies the given mutation, publishes the matching email.license.* event, commits.
-func (h *EmailLicenseHandler) transition(w http.ResponseWriter, r *http.Request, eventSuffix string, mutate func(*ent.EmailLicenseUpdateOne, assignLicenseInput) *ent.EmailLicenseUpdateOne) {
-	licenseID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid license id"})
-		return
-	}
-	tenantID, ok := h.tenantID(r)
-	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "tenant context required"})
-		return
-	}
-
-	var in assignLicenseInput
-	_ = json.NewDecoder(r.Body).Decode(&in)
-
-	ctx := r.Context()
-
-	// Domain gate: a tenant may only assign a license to an address on the
-	// shared platform domain, or one of their own VERIFIED custom domains
-	// (plan Part 1.3) — never an unverified/unowned domain.
-	if in.Email != "" {
-		if allowed, reason := h.emailDomainAllowed(ctx, tenantID, in.Email); !allowed {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": reason})
-			return
-		}
-	}
-
-	tx, err := h.client.Tx(ctx)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-		return
-	}
-
-	tenantSubID, err := h.resolveTenantSubscriptionID(ctx, tx.Client(), tenantID)
-	if err != nil {
-		_ = tx.Rollback()
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "license not found"})
-		return
-	}
-
-	lic, err := tx.EmailLicense.Query().
-		Where(emaillicense.ID(licenseID), emaillicense.TenantSubscriptionIDEQ(tenantSubID)).
-		WithEmailPlan().
-		Only(ctx)
-	if err != nil {
-		_ = tx.Rollback()
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "license not found"})
-		return
-	}
-
-	updated, err := mutate(tx.EmailLicense.UpdateOneID(licenseID), in).Save(ctx)
-	if err != nil {
-		_ = tx.Rollback()
-		h.log.Error("email license transition failed", zap.String("event", eventSuffix), zap.Error(err))
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-		return
-	}
-
-	if in.NotifyEmail != "" {
-		meta := map[string]any{}
-		for k, v := range updated.Metadata {
-			meta[k] = v
-		}
-		meta["notify_email"] = in.NotifyEmail
-		updated, err = tx.EmailLicense.UpdateOneID(licenseID).SetMetadata(meta).Save(ctx)
-		if err != nil {
-			_ = tx.Rollback()
-			h.log.Error("store notify_email on email license failed", zap.Error(err))
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-			return
-		}
-	}
-
-	domain := "codevertexafrica.com"
-	if in.Email == "" && updated.AssignedToEmail != nil {
-		in.Email = *updated.AssignedToEmail
-	}
-	h.subSvc.WriteOutboxEventPublic(ctx, tx, tenantID, "email", licenseID, "license."+eventSuffix, map[string]any{
-		"license_id":        licenseID.String(),
-		"assigned_to_email": in.Email,
-		"domain":            domain,
-		"storage_quota_gb":  updated.StorageQuotaGB,
-		"suspend_reason":    updated.SuspendReason,
-		"notify_email":      in.NotifyEmail,
-	})
-
-	if err := tx.Commit(); err != nil {
-		h.log.Error("commit email license transition failed", zap.Error(err))
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-		return
-	}
-	_ = lic // used above only for the tenant-scoped existence check
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -621,4 +712,14 @@ func (h *EmailLicenseHandler) RegisterEmailRoutes(r chi.Router) {
 	// Stalwart hard-delete succeeds.
 	r.Post("/admin/email/licenses/{id}/mark-deleted", h.MarkEmailLicenseDeleted)
 	r.Post("/admin/email/licenses/mark-deleted-by-email", h.MarkEmailLicenseDeletedByEmail)
+}
+
+// licenceEmailDomain is the domain of a licence's assigned address, sent on
+// every licence event so the provisioner acts on the right Stalwart domain.
+// It used to be hard-coded to the platform domain, which broke custom domains.
+func licenceEmailDomain(address *string) string {
+	if address == nil {
+		return ""
+	}
+	return subscriptions.MailboxDomain(*address)
 }
