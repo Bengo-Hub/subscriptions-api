@@ -403,6 +403,25 @@ var featureCatalog = mergeSharedCodes(func() []catalogEntry {
 			described("Autopilot publishes a draft on its own after a veto window (4 hours by default) unless you stop it. Needs the Autopilot terms accepted."),
 		lim("max_autopilot_agents", marketflow, "Limits", "Autopilot Agents", "").
 			described("How many Autopilot agents the business can run at once. -1 is unlimited."),
+		// Ad optimisations by tier (owner, 2026-12-01; marketflow-api internal/platform/adtier).
+		feat("ads_auto_optimise", marketflow, "Ads", "Automatic Ad Improvements").
+			described("Google, Meta and TikTok make extra versions of your ads (enhanced videos and images, Advantage+ creative, Smart Creative), MarketFlow fills your Google asset groups with headlines, descriptions and search themes and applies Google's free suggestions."),
+		feat("ads_google_images", marketflow, "Ads", "Google-made Images in Brand Images").
+			described("Pictures Google makes for your campaigns are copied into your Brand images, tagged Made by Google."),
+		feat("ads_asset_uploads", marketflow, "Ads", "Video Uploads for Google Ads").
+			described("One Approve uploads your approved Studio videos to your YouTube channel (unlisted) and adds them to your asset groups, up to 15 per group."),
+		feat("ads_cross_share", marketflow, "Ads", "Share Google-made Images with Meta and TikTok").
+			described("Pictures Google made for your campaigns are used in your next Meta and TikTok ads and posts."),
+		feat("ads_crm_signals", marketflow, "Ads", "Audience Signals from Your CRM").
+			described("Your leads' interests and your won deals become an audience signal on your Google campaigns."),
+		feat("ads_check_now", marketflow, "Ads", "Check Now").
+			described("Run the ad checks and retry refused changes at any time instead of waiting for the daily run."),
+		lim("max_library_files", marketflow, "Limits", "Kept Files", "").
+			described("How many files you can keep: Brand images plus approved Studio videos and posters."),
+		lim("max_library_mb", marketflow, "Limits", "Kept Storage", "MB").
+			described("How much space your kept files may take, in megabytes."),
+		lim("uploads_daily", marketflow, "Limits", "Uploads a Day", "/ day").
+			described("How many files you can add to your library each day."),
 
 		// ─── TruLoad (Weighbridge) ────────────────────────────────────────────
 		feat("commercial_weighing", truload, "Weighbridge", "Commercial Weighing"),

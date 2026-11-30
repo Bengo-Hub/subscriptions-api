@@ -110,7 +110,47 @@ func marketflowPlanFeatures(tier int) []string {
 	if tier >= 4 {
 		f = unionFeatures(f, []string{"autopilot_auto_publish"})
 	}
+	return unionFeatures(f, marketflowAdsFeatures(tier))
+}
+
+// marketflowAdsFeatures is the ladder of ad optimisations (owner, 2026-12-01; marketflow-api
+// internal/platform/adtier reads the same codes). Starter posts organically only. Lite: each
+// platform's own creative automation (Google enhanced videos, images and text, Meta Advantage+,
+// TikTok Smart Creative), search themes and the free auto-optimiser fixes. Growth adds Google-made
+// images into Brand images, the one-click Approve for uploading videos to the owner's YouTube
+// channel and up to 15 videos per asset group. Pro adds sharing Google-made images with Meta and
+// TikTok, audience signals from the CRM and Check now. Business has everything.
+func marketflowAdsFeatures(tier int) []string {
+	var f []string
+	if tier >= 2 {
+		f = append(f, "ads_auto_optimise")
+	}
+	if tier >= 3 {
+		f = append(f, "ads_google_images", "ads_asset_uploads")
+	}
+	if tier >= 4 {
+		f = append(f, "ads_cross_share", "ads_crm_signals", "ads_check_now")
+	}
 	return f
+}
+
+// marketflowLibrary is the kept-file limit per tier (Brand images plus approved Studio videos and
+// posters): files, megabytes and files uploaded a day (owner, 2026-12-01, "Graduated").
+var marketflowLibrary = map[int][3]int{
+	1: {50, 500, 20},
+	2: {150, 2048, 50},
+	3: {400, 5120, 100},
+	4: {1000, 15360, 250},
+	5: {3000, 51200, 600},
+}
+
+// marketflowLibraryLimits is max_library_files, max_library_mb and uploads_daily for a tier.
+func marketflowLibraryLimits(tier int) map[string]any {
+	r, ok := marketflowLibrary[tier]
+	if !ok {
+		r = marketflowLibrary[5]
+	}
+	return map[string]any{"max_library_files": r[0], "max_library_mb": r[1], "uploads_daily": r[2]}
 }
 
 // marketflowAutopilotAgents is max_autopilot_agents per tier (owner, 2026-11-14): Lite 1,
@@ -145,6 +185,9 @@ func marketflowPlanLimits(tier int) map[string]any {
 		limits["max_autopilot_agents"] = n
 	} else if tier > 5 {
 		limits["max_autopilot_agents"] = marketflowAutopilotAgents[5]
+	}
+	for k, v := range marketflowLibraryLimits(tier) {
+		limits[k] = v
 	}
 	return limits
 }

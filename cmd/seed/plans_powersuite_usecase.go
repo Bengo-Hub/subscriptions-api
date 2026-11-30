@@ -196,7 +196,8 @@ func psAutopilotFeatures(tier int) []string {
 			f = append(f, code)
 		}
 	}
-	return f
+	// The ad optimisations of the matching MarketFlow tier come along (owner, 2026-12-01).
+	return append(f, marketflowAdsFeatures(mf)...)
 }
 
 // psAutopilotLimits is max_autopilot_agents of the matching MarketFlow tier (none below tier 2).
@@ -205,11 +206,11 @@ func psAutopilotLimits(tier int) map[string]any {
 	if !ok {
 		return nil
 	}
-	n, ok := marketflowAutopilotAgents[mf]
-	if !ok {
-		return nil
+	out := marketflowLibraryLimits(mf) // the kept-file limits of the matching MarketFlow tier
+	if n, ok := marketflowAutopilotAgents[mf]; ok {
+		out["max_autopilot_agents"] = n
 	}
-	return map[string]any{"max_autopilot_agents": n}
+	return out
 }
 
 // psSuiteERPBlock and psSuiteProjectsBlock are what the PowerSuite plans (hospitality, retail,
