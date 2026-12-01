@@ -61,18 +61,16 @@ func (c *TenantCreatedConsumer) Start(ctx context.Context, js nats.JetStreamCont
 		AuthTenantCreatedSubject,
 		"subscription-service-tenant-provisioner",
 		func(msg *nats.Msg) {
-			if err := c.handle(ctx, msg); err != nil {
-				c.log.Error("failed to handle tenant.created event", zap.Error(err))
-				// Negative ACK triggers redelivery per JetStream semantics.
-				_ = msg.Nak()
-				return
-			}
-			_ = msg.Ack()
+			hctx, cancel := context.WithTimeout(ctx, consumerHandleTimeout)
+			err := c.handle(hctx, msg)
+			cancel()
+			// A failure is nacked with a growing delay, so JetStream redelivers it later.
+			settleMsg(c.log, msg, AuthTenantCreatedSubject, msgEventID(msg), err)
 		},
 		nats.Durable("subscription-service-tenant-provisioner"),
 		nats.AckExplicit(),
 		nats.DeliverNew(),
-		nats.MaxDeliver(5),
+		nats.MaxDeliver(consumerMaxDeliver),
 		nats.AckWait(30*time.Second),
 		nats.ManualAck(),
 	)

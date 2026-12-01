@@ -174,20 +174,15 @@ func (c *UsageConsumer) Start(ctx context.Context, js nats.JetStreamContext) err
 			subj,
 			durableName,
 			func(msg *nats.Msg) {
-				if err := c.handle(ctx, msg, m, durableName); err != nil {
-					c.log.Error("failed to handle usage event",
-						zap.String("subject", subj),
-						zap.Error(err),
-					)
-					_ = msg.Nak()
-					return
-				}
-				_ = msg.Ack()
+				hctx, cancel := context.WithTimeout(ctx, consumerHandleTimeout)
+				err := c.handle(hctx, msg, m, durableName)
+				cancel()
+				settleMsg(c.log, msg, subj, msgEventID(msg), err)
 			},
 			nats.Durable(durableName),
 			nats.AckExplicit(),
 			nats.DeliverNew(),
-			nats.MaxDeliver(5),
+			nats.MaxDeliver(consumerMaxDeliver),
 			nats.AckWait(30*time.Second),
 			nats.ManualAck(),
 		)

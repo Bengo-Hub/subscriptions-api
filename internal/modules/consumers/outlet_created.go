@@ -53,17 +53,15 @@ func (c *OutletCreatedConsumer) Start(ctx context.Context, js nats.JetStreamCont
 		AuthOutletCreatedSubject,
 		"subscription-service-outlet-provisioner",
 		func(msg *nats.Msg) {
-			if err := c.handle(ctx, msg); err != nil {
-				c.log.Error("failed to handle outlet.created event", zap.Error(err))
-				_ = msg.Nak()
-				return
-			}
-			_ = msg.Ack()
+			hctx, cancel := context.WithTimeout(ctx, consumerHandleTimeout)
+			err := c.handle(hctx, msg)
+			cancel()
+			settleMsg(c.log, msg, AuthOutletCreatedSubject, msgEventID(msg), err)
 		},
 		nats.Durable("subscription-service-outlet-provisioner"),
 		nats.AckExplicit(),
 		nats.DeliverNew(),
-		nats.MaxDeliver(5),
+		nats.MaxDeliver(consumerMaxDeliver),
 		nats.AckWait(30*time.Second),
 		nats.ManualAck(),
 	)
