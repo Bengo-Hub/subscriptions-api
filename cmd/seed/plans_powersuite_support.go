@@ -27,7 +27,7 @@ func seedUseCasePowerSuiteOneTimePlans(ctx context.Context, tx *ent.Tx) error {
 			tier := t + 1
 			planCode := fmt.Sprintf("POWERSUITE_%s_%s_ONE_TIME", fam.code, useCaseTierCodes[t])
 			id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("plan:"+planCode))
-			name := fmt.Sprintf("PowerSuite %s — %s Perpetual License", fam.label, useCaseTierNames[t])
+			name := fmt.Sprintf("PowerSuite %s %s Perpetual License", fam.label, useCaseTierNames[t])
 			desc := fmt.Sprintf("One-time buy-outright license for PowerSuite %s tier %d. Cloud sync, updates and support via the annual support plan.",
 				fam.label, tier)
 			feats := fam.features(tier)
@@ -85,7 +85,7 @@ func seedUseCasePowerSuiteSupportPlans(ctx context.Context, tx *ent.Tx) error {
 			tier := t + 1
 			planCode := fmt.Sprintf("SUPPORT_%s_%s", fam.code, useCaseTierCodes[t])
 			id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("plan:"+planCode))
-			name := fmt.Sprintf("Annual Support — PowerSuite %s %s", fam.label, useCaseTierNames[t])
+			name := fmt.Sprintf("PowerSuite %s %s Annual Support", fam.label, useCaseTierNames[t])
 			desc := fmt.Sprintf("Annual software support, updates and cloud sync for the PowerSuite %s %s perpetual license.",
 				fam.label, useCaseTierNames[t])
 

@@ -185,7 +185,7 @@ func seedERPPlans(ctx context.Context, tx *ent.Tx) error {
 		plans = append(plans, planDef{
 			id:           uuid.NewSHA1(uuid.NameSpaceOID, []byte("erp:"+erpTierCodes[i]+"_ONE_TIME")),
 			planCode:     "ERP_" + erpTierCodes[i] + "_ONE_TIME",
-			name:         "ERP Suite " + erpTierNames[i] + " — Perpetual License",
+			name:         "ERP Suite " + erpTierNames[i] + " Perpetual License",
 			description:  oneTimeDesc[i],
 			billingCycle: "ONE_TIME",
 			price:        oneTimePrices[i],
@@ -262,7 +262,7 @@ func seedERPSupportPlans(ctx context.Context, tx *ent.Tx) error {
 		tier := i + 1
 		planCode := "SUPPORT_ERP_" + erpTierCodes[i]
 		id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("plan:"+planCode))
-		name := "Annual Support — ERP Suite " + erpTierNames[i]
+		name := "ERP Suite " + erpTierNames[i] + " Annual Support"
 		desc := fmt.Sprintf("Annual software support, updates and cloud sync for the ERP Suite %s perpetual license.", erpTierNames[i])
 
 		existing, err := tx.SubscriptionPlan.Get(ctx, id)

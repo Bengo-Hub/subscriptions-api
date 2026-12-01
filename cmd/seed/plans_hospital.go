@@ -274,7 +274,7 @@ func seedHospitalOneTimePlans(ctx context.Context, tx *ent.Tx) error {
 		}
 		planCode := t.code + "_ONE_TIME"
 		id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("plan:"+planCode))
-		name := fmt.Sprintf("Codevertex %s — Perpetual License", t.label)
+		name := fmt.Sprintf("Codevertex %s Perpetual License", t.label)
 		desc := fmt.Sprintf("One-time buy-outright license for Codevertex %s. Updates and support via the annual support plan.", t.label)
 		feats := afyaTierFeatures(t.tier)
 		limits := afyaTierLimits(t.tier)
@@ -323,7 +323,7 @@ func seedHospitalSupportPlans(ctx context.Context, tx *ent.Tx) error {
 	for _, t := range afyaTiers {
 		planCode := "SUPPORT_" + t.code
 		id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("plan:"+planCode))
-		name := fmt.Sprintf("Annual Support — Codevertex %s", t.label)
+		name := fmt.Sprintf("Codevertex %s Annual Support", t.label)
 		desc := fmt.Sprintf("Annual software support, updates and cloud sync for Codevertex %s.", t.label)
 
 		existing, err := tx.SubscriptionPlan.Get(ctx, id)

@@ -484,7 +484,7 @@ func seedUseCasePowerSuitePlans(ctx context.Context, tx *ent.Tx) error {
 			tier := t + 1
 			id := uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("pos:%s:%s", fam.key, legacyTierNamespace[t])))
 			planCode := fmt.Sprintf("POWERSUITE_%s_%s", fam.code, useCaseTierCodes[t])
-			name := fmt.Sprintf("PowerSuite %s — %s", fam.label, useCaseTierNames[t])
+			name := fmt.Sprintf("PowerSuite %s %s", fam.label, useCaseTierNames[t])
 			desc := fmt.Sprintf("PowerSuite %s tier %d: %s for %s businesses.", fam.label, tier, suiteServicesText(tier), fam.label)
 			feats := fam.features(tier)
 			limits := useCaseSuiteLimits(fam.key, tier)

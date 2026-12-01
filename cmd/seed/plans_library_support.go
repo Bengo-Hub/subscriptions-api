@@ -33,7 +33,7 @@ func seedLibrarySupportPlans(ctx context.Context, tx *ent.Tx) error {
 		tier := t + 1
 		planCode := "SUPPORT_LIBRARY_" + tierCodes[t]
 		id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("plan:"+planCode))
-		name := "Annual Support — Library " + tierNames[t]
+		name := "Library " + tierNames[t] + " Annual Support"
 		desc := fmt.Sprintf("Annual software support and updates for the Library %s perpetual license.", tierNames[t])
 
 		existing, err := tx.SubscriptionPlan.Get(ctx, id)

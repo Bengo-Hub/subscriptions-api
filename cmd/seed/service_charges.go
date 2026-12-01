@@ -82,7 +82,7 @@ func seedServiceChargePlans(ctx context.Context, tx *ent.Tx) error {
 			// (no cash/offline) so the commission is netted at settlement. Applies to all POS
 			// lines (POS/Duka/Dawa). See the dormancy clause in the pricing doc (>60 days idle).
 			code:        "SC_POS_FLEX",
-			name:        "Codevertex Flex — POS Service Charge",
+			name:        "Codevertex Flex POS Service Charge",
 			description: "Pay-as-you-grow for micro shops, kiosks & stalls: 1.5% of each sale, minimum KES 2, capped at KES 250 per transaction. No monthly subscription. One-time setup KES 5,000. Online payment methods only.",
 			chargeType:  servicechargeplan.ChargeTypePERCENTAGE,
 			chargeValue: 1.5,

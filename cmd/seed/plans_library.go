@@ -51,9 +51,9 @@ func seedLibraryPlans(ctx context.Context, tx *ent.Tx) error {
 		// (MONTHLY/SEMI_ANNUAL/ANNUAL on the monthly row); legacy *_YEARLY rows are
 		// hard-deleted by migrateUseCasePowerSuite.
 		// One-time perpetual licenses (include priority support; setup fee applies)
-		{"STARTER_ONE_TIME", "LIBRARY_STARTER_ONE_TIME", "Library Starter — Perpetual", "One-time perpetual license for a single-branch library. Excludes ongoing hosting.", "ONE_TIME", 150000, 1, starterLimits, append(append([]string{}, starterFeatures...), "priority_support")},
-		{"GROWTH_ONE_TIME", "LIBRARY_GROWTH_ONE_TIME", "Library Growth — Perpetual", "One-time perpetual license: multi-branch + holds + e-books. Excludes ongoing hosting.", "ONE_TIME", 200000, 2, growthLimits, append(append([]string{}, growthFeatures...), "priority_support")},
-		{"PROFESSIONAL_ONE_TIME", "LIBRARY_PROFESSIONAL_ONE_TIME", "Library Professional — Perpetual", "One-time perpetual license: unlimited, all features + priority support.", "ONE_TIME", 250000, 3, proLimits, proFeatures},
+		{"STARTER_ONE_TIME", "LIBRARY_STARTER_ONE_TIME", "Library Starter Perpetual", "One-time perpetual license for a single-branch library. Excludes ongoing hosting.", "ONE_TIME", 150000, 1, starterLimits, append(append([]string{}, starterFeatures...), "priority_support")},
+		{"GROWTH_ONE_TIME", "LIBRARY_GROWTH_ONE_TIME", "Library Growth Perpetual", "One-time perpetual license: multi-branch + holds + e-books. Excludes ongoing hosting.", "ONE_TIME", 200000, 2, growthLimits, append(append([]string{}, growthFeatures...), "priority_support")},
+		{"PROFESSIONAL_ONE_TIME", "LIBRARY_PROFESSIONAL_ONE_TIME", "Library Professional Perpetual", "One-time perpetual license: unlimited, all features + priority support.", "ONE_TIME", 250000, 3, proLimits, proFeatures},
 	}
 
 	for _, p := range plans {
