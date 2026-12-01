@@ -182,6 +182,9 @@ func (s *Service) FulfillEmailLicensePurchase(ctx context.Context, tenantID, int
 		return nil, fmt.Errorf("resolve email-hosting product subscription: %w", err)
 	}
 
+	// Paid through one month from fulfilment (the plan is priced per seat per month). The renewal
+	// job bills the next month before this date; see email_license_lifecycle.go.
+	paidThrough := EmailLicensePeriodEnd(time.Now().UTC())
 	created := make([]*ent.EmailLicense, 0, quantity)
 	for i := 0; i < quantity; i++ {
 		lic, err := tx.EmailLicense.Create().
@@ -193,6 +196,7 @@ func (s *Service) FulfillEmailLicensePurchase(ctx context.Context, tenantID, int
 			SetStatus("AVAILABLE").
 			SetStorageQuotaGB(plan.StoragePerUserGB).
 			SetFeaturesJSON(plan.FeaturesJSON).
+			SetExpiresAt(paidThrough).
 			Save(ctx)
 		if err != nil {
 			_ = tx.Rollback()
@@ -228,11 +232,14 @@ var ErrExpirySweepPartial = errors.New("email license expiry sweep partially fai
 // skipped; the count of such rows comes back as an error wrapping
 // ErrExpirySweepPartial, alongside the number that did expire.
 func (s *Service) ExpireDueLicenses(ctx context.Context, log *zap.Logger) (int, error) {
-	now := time.Now().UTC()
+	// expires_at is the paid-through date: a seat ends only after its grace period and its
+	// suspension have both run out unpaid (EmailLicensePolicy).
+	p := s.emailLicensePolicy()
+	cutoff := time.Now().UTC().Add(-(p.Grace + p.Suspension))
 	due, err := s.client.EmailLicense.Query().
 		Where(
 			emaillicense.ExpiresAtNotNil(),
-			emaillicense.ExpiresAtLT(now),
+			emaillicense.ExpiresAtLT(cutoff),
 			emaillicense.StatusNotIn("EXPIRED", "DELETED"),
 		).
 		All(ctx)
@@ -272,6 +279,7 @@ func (s *Service) ExpireDueLicenses(ctx context.Context, log *zap.Logger) (int, 
 		s.WriteOutboxEventPublic(ctx, tx, tenantSub.TenantID, "email", lic.ID, "license.expired", map[string]any{
 			"license_id":        lic.ID.String(),
 			"assigned_to_email": assignedEmail,
+			"domain":            licenceDomain(assignedEmail),
 			"expires_at":        lic.ExpiresAt.Format(time.RFC3339),
 		})
 
@@ -294,4 +302,11 @@ var emailLicenseSeatNamespace = uuid.MustParse("6f1d7c1e-2b44-4f0e-9c8a-3e5d2a9b
 // EmailLicenseSeatID is the stable id of seat index i bought by a payment intent.
 func EmailLicenseSeatID(intentID uuid.UUID, i int) uuid.UUID {
 	return uuid.NewSHA1(emailLicenseSeatNamespace, []byte(fmt.Sprintf("%s/%d", intentID, i)))
+}
+
+func licenceDomain(address *string) string {
+	if address == nil {
+		return ""
+	}
+	return MailboxDomain(*address)
 }

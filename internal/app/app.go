@@ -339,6 +339,8 @@ func New(ctx context.Context) (*App, error) {
 		WithVAT(invoiceSvc.PlatformVATRate)
 	subscriptionSvc.SetAddonResolver(credits.AddonResolver())
 	subscriptionSvc.SetUIBaseURL(cfg.Services.SubscriptionsUI)
+	subscriptionSvc.SetEmailLicensePolicy(subscriptions.EmailLicensePolicyFromDays(
+		cfg.EmailLicense.RenewLeadDays, cfg.EmailLicense.GraceDays, cfg.EmailLicense.SuspendDays))
 	billing.SetBuyCreditsBase(cfg.Services.SubscriptionsUI)
 	// A plan change scheduled (or cancelled) after the renewal invoice went out bills or voids
 	// the price difference on a separate plan-change invoice.

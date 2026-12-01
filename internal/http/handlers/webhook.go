@@ -191,12 +191,8 @@ func (h *WebhookHandler) fulfillEmailLicensePurchase(ctx context.Context, tenant
 	if err != nil {
 		return err
 	}
-	planCode, quantity, err := h.svc.GetEmailLicensePurchaseIntentMetadata(ctx, tenantID, intentID)
-	if err != nil {
-		return err
-	}
-	_, err = h.svc.FulfillEmailLicensePurchase(ctx, tenantID, intentID, planCode, quantity)
-	return err
+	// A seat purchase, a renewal or an upgrade (intent metadata.kind).
+	return h.svc.FulfillEmailLicensePayment(ctx, tenantID, intentID)
 }
 
 func (h *WebhookHandler) activateSubscription(ctx context.Context, tenantID uuid.UUID, planCode string) error {

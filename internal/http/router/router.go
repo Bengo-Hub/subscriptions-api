@@ -110,6 +110,14 @@ func New(
 			r.Get("/s2s/credits/whatsapp-usage", creditsHandler.WhatsAppUsage)
 		}
 
+		// mail-ui's hard delete syncs the licence here with INTERNAL_SERVICE_KEY. It sits outside
+		// RequireAuth because that middleware checks X-API-Key against auth-api's client keys, not
+		// the internal service key, so the /admin route was unreachable for mail-ui (key checked
+		// inside the handler).
+		if emailLicenseHandler != nil {
+			r.Post("/s2s/email/licenses/mark-deleted-by-email", emailLicenseHandler.MarkEmailLicenseDeletedByEmail)
+		}
+
 		// S2S webhook routes (API key auth handled inside handler)
 		if webhookHandler != nil {
 			r.Post("/webhooks/treasury/payment-status", webhookHandler.HandleTreasuryPayment)

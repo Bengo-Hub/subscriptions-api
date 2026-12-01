@@ -452,95 +452,6 @@ func (h *EmailLicenseHandler) UnassignEmailLicense(w http.ResponseWriter, r *htt
 	writeJSON(w, http.StatusOK, updated)
 }
 
-type upgradeLicenseInput struct {
-	PlanCode string `json:"plan_code"`
-}
-
-// UpgradeEmailLicense handles PUT /api/v1/email/licenses/{id}/upgrade.
-// Moves the license to a different EmailPlan tier — re-denormalizes
-// storage_quota_gb/features_json from the new plan (mirrors PurchaseEmailLicenses'
-// denormalization at creation time), leaves status/assignment untouched.
-func (h *EmailLicenseHandler) UpgradeEmailLicense(w http.ResponseWriter, r *http.Request) {
-	if !h.requireEmailAdmin(w, r) {
-		return
-	}
-	licenseID, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid license id"})
-		return
-	}
-	tenantID, ok := h.tenantID(r)
-	if !ok {
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "tenant context required"})
-		return
-	}
-
-	var in upgradeLicenseInput
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.PlanCode == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "plan_code is required"})
-		return
-	}
-
-	ctx := r.Context()
-	tx, err := h.client.Tx(ctx)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-		return
-	}
-
-	tenantSubID, err := h.resolveTenantSubscriptionID(ctx, tx.Client(), tenantID)
-	if err != nil {
-		_ = tx.Rollback()
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "license not found"})
-		return
-	}
-
-	lic, err := tx.EmailLicense.Query().
-		Where(emaillicense.ID(licenseID), emaillicense.TenantSubscriptionIDEQ(tenantSubID)).
-		Only(ctx)
-	if err != nil {
-		_ = tx.Rollback()
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "license not found"})
-		return
-	}
-
-	newPlan, err := tx.EmailPlan.Query().
-		Where(emailplan.CodeEQ(in.PlanCode), emailplan.IsActive(true)).
-		Only(ctx)
-	if err != nil {
-		_ = tx.Rollback()
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("unknown or inactive plan_code %q", in.PlanCode)})
-		return
-	}
-
-	updated, err := tx.EmailLicense.UpdateOneID(licenseID).
-		SetEmailPlanID(newPlan.ID).
-		SetStorageQuotaGB(newPlan.StoragePerUserGB).
-		SetFeaturesJSON(newPlan.FeaturesJSON).
-		Save(ctx)
-	if err != nil {
-		_ = tx.Rollback()
-		h.log.Error("upgrade email license failed", zap.Error(err))
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-		return
-	}
-
-	h.subSvc.WriteOutboxEventPublic(ctx, tx, tenantID, "email", licenseID, "license.upgraded", map[string]any{
-		"license_id":        licenseID.String(),
-		"assigned_to_email": lic.AssignedToEmail,
-		"domain":            licenceEmailDomain(lic.AssignedToEmail),
-		"storage_quota_gb":  updated.StorageQuotaGB,
-		"plan_code":         newPlan.Code,
-	})
-
-	if err := tx.Commit(); err != nil {
-		h.log.Error("commit upgrade email license failed", zap.Error(err))
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-		return
-	}
-	writeJSON(w, http.StatusOK, updated)
-}
-
 type suspendLicenseInput struct {
 	Reason string `json:"reason"`
 }
@@ -699,6 +610,7 @@ func (h *EmailLicenseHandler) RegisterEmailRoutes(r chi.Router) {
 	r.Put("/email/licenses/{id}/unassign", h.UnassignEmailLicense)
 	r.Put("/email/licenses/{id}/upgrade", h.UpgradeEmailLicense)
 	r.Put("/email/licenses/{id}/suspend", h.SuspendEmailLicense)
+	r.Put("/email/licenses/{id}/unsuspend", h.UnsuspendEmailLicense)
 	r.Put("/email/licenses/{id}/expire", h.ExpireEmailLicense)
 
 	// Self-service custom-domain onboarding — see email_domain_handler.go.

@@ -43,6 +43,10 @@ type Service struct {
 	invoiceUpgrade func(ctx context.Context, sub *ent.TenantSubscription, from, to *ent.SubscriptionPlan, charge ProratedCharge)
 	// invoiceAddOn raises an add-on's invoice and returns the payment to collect (SetAddOnInvoicer).
 	invoiceAddOn func(ctx context.Context, sub *ent.TenantSubscription, bill AddOnBill) (*AddOnPayment, error)
+	// emailPolicy paces the email licence lifecycle (SetEmailLicensePolicy); nil uses the defaults.
+	emailPolicy *EmailLicensePolicy
+	// emailTreasury replaces the Treasury calls of the email licence lifecycle in tests.
+	emailTreasury emailLicenseTreasury
 }
 
 // SetAddonResolver registers the credit add-on pricer used at checkout.

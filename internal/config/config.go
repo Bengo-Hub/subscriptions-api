@@ -13,14 +13,24 @@ const namespace = ""
 
 // Config captures environment configuration for the Subscription service.
 type Config struct {
-	App       AppConfig
-	HTTP      HTTPConfig
-	Postgres  PostgresConfig
-	Redis     RedisConfig
-	Events    EventsConfig
-	Telemetry TelemetryConfig
-	Security  SecurityConfig
-	Services  ServicesConfig
+	App          AppConfig
+	HTTP         HTTPConfig
+	Postgres     PostgresConfig
+	Redis        RedisConfig
+	Events       EventsConfig
+	Telemetry    TelemetryConfig
+	Security     SecurityConfig
+	Services     ServicesConfig
+	EmailLicense EmailLicenseConfig
+}
+
+// EmailLicenseConfig paces the email licence lifecycle: a seat is billed RenewLeadDays before its
+// expires_at, stays active GraceDays after it unpaid, is then suspended for SuspendDays, then
+// expires. All optional; the defaults apply when unset.
+type EmailLicenseConfig struct {
+	RenewLeadDays int `envconfig:"EMAIL_LICENSE_RENEW_LEAD_DAYS" default:"3"`
+	GraceDays     int `envconfig:"EMAIL_LICENSE_GRACE_DAYS" default:"7"`
+	SuspendDays   int `envconfig:"EMAIL_LICENSE_SUSPEND_DAYS" default:"30"`
 }
 
 type AppConfig struct {
@@ -44,8 +54,8 @@ type ServicesConfig struct {
 	// SubscriptionsUI is this service's own browser UI, linked from tenant emails (upgrade trials,
 	// scheduled plan changes).
 	SubscriptionsUI string `envconfig:"SUBSCRIPTIONS_UI_URL" default:"https://pricing.codevertexafrica.com"`
-	TreasuryAPIKey    string `envconfig:"INTERNAL_SERVICE_KEY"`
-	MarketflowAPI     string `envconfig:"MARKETFLOW_API_URL" default:"https://marketflowapi.codevertexafrica.com"`
+	TreasuryAPIKey  string `envconfig:"INTERNAL_SERVICE_KEY"`
+	MarketflowAPI   string `envconfig:"MARKETFLOW_API_URL" default:"https://marketflowapi.codevertexafrica.com"`
 	// ISPBillingAPI is the isp-billing backend used to fetch the exact point-in-time active
 	// PPPoE subscriber count for ISP usage billing (S2S, authenticated with INTERNAL_SERVICE_KEY).
 	ISPBillingAPI string `envconfig:"ISP_BILLING_API_URL" default:"https://ispbillingapi.codevertexafrica.com"`

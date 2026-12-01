@@ -367,7 +367,11 @@ func (h *EmailLicenseHandler) MarkEmailLicenseDeletedByEmail(w http.ResponseWrit
 	var in struct {
 		Email string `json:"email"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Email == "" {
+	if err := json.NewDecoder(r.Body).Decode(&in); err == nil {
+		// Assigned addresses are stored lower-cased (NormalizeMailboxAddress).
+		in.Email = strings.ToLower(strings.TrimSpace(in.Email))
+	}
+	if in.Email == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "email is required"})
 		return
 	}

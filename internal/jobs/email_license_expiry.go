@@ -36,12 +36,10 @@ var emailLicenseExpirySchedule = expirySchedule{
 
 const emailLicenseExpiryJobKey = "job:subscriptions:email-license-expiry"
 
-// StartEmailLicenseExpiryJob runs a daily background sweep that transitions
-// any EmailLicense past its expires_at to EXPIRED — plan Part 5's T5.
-// ExpireEmailLicense (the HTTP handler) only ever ran on an explicit admin
-// call; without this job a license with a real expires_at set never
-// actually expired on its own, matching every other lifecycle sweep in this
-// package's own convention (dormancy.go, grace.go).
+// StartEmailLicenseExpiryJob runs the daily email licence lifecycle sweep
+// (subscriptions.RunEmailLicenseLifecycle): it bills the next month of seats
+// close to their expires_at, suspends seats whose grace period ran out unpaid
+// and expires seats whose suspension ran out.
 //
 // Every replica runs the loop; sharedcache.RunOnce lets one replica sweep per UTC day and, unlike
 // ClaimPeriod, releases the day's key when the sweep fails, so the same-day retries can run.
@@ -53,11 +51,9 @@ func StartEmailLicenseExpiryJob(ctx context.Context, log *zap.Logger, svc *subsc
 		sweep := func(ctx context.Context) error {
 			sctx, cancel := context.WithTimeout(ctx, sched.sweepTimeout)
 			defer cancel()
-			n, err := svc.ExpireDueLicenses(sctx, log)
-			if n > 0 || err != nil {
-				log.Info("email license expiry sweep finished", zap.Int("expired", n), zap.Bool("partial_failure", err != nil))
-			}
-			return err
+			// Bills renewals, suspends seats past grace and expires seats past their suspension
+			// (subscriptions.RunEmailLicenseLifecycle logs the counts).
+			return svc.RunEmailLicenseLifecycle(sctx, log)
 		}
 		if rdb == nil {
 			return sweep(ctx)
