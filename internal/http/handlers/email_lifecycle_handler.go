@@ -89,6 +89,70 @@ func (h *EmailLicenseHandler) UnsuspendEmailLicense(w http.ResponseWriter, r *ht
 	writeJSON(w, http.StatusOK, updated)
 }
 
+// QuoteEmailLicenseUpgrade handles GET /api/v1/email/licenses/{id}/upgrade-quote?plan_code=X: the
+// prorated charge UpgradeEmailLicense would ask for, so the plan picker can show it before the
+// tenant commits. Nothing is created.
+func (h *EmailLicenseHandler) QuoteEmailLicenseUpgrade(w http.ResponseWriter, r *http.Request) {
+	if !h.requireEmailAdmin(w, r) {
+		return
+	}
+	licenseID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid license id"})
+		return
+	}
+	planCode := r.URL.Query().Get("plan_code")
+	if planCode == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "plan_code is required"})
+		return
+	}
+	tenantID, ok := h.tenantID(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "tenant context required"})
+		return
+	}
+	quote, err := h.subSvc.QuoteEmailLicenseUpgrade(r.Context(), tenantID, licenseID, planCode, time.Now().UTC())
+	if err != nil {
+		h.writeLicenseError(w, "quote email license upgrade failed", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, quote)
+}
+
+type licenseAutoRenewInput struct {
+	AutoRenew *bool `json:"auto_renew"`
+}
+
+// SetEmailLicenseAutoRenew handles PUT /api/v1/email/licenses/{id}/auto-renew with
+// {"auto_renew": bool}. Off stops the seat being billed again; it keeps working to its paid-through
+// date and then follows the usual grace and suspension.
+func (h *EmailLicenseHandler) SetEmailLicenseAutoRenew(w http.ResponseWriter, r *http.Request) {
+	if !h.requireEmailAdmin(w, r) {
+		return
+	}
+	licenseID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid license id"})
+		return
+	}
+	var in licenseAutoRenewInput
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.AutoRenew == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "auto_renew (true or false) is required"})
+		return
+	}
+	tenantID, ok := h.tenantID(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "tenant context required"})
+		return
+	}
+	updated, err := h.subSvc.SetEmailLicenseAutoRenew(r.Context(), tenantID, licenseID, *in.AutoRenew)
+	if err != nil {
+		h.writeLicenseError(w, "set email license auto-renew failed", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
 // writeLicenseError maps the licence lifecycle errors to HTTP answers.
 func (h *EmailLicenseHandler) writeLicenseError(w http.ResponseWriter, logMsg string, err error) {
 	status := http.StatusInternalServerError

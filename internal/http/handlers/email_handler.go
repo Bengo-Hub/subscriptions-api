@@ -609,6 +609,8 @@ func (h *EmailLicenseHandler) RegisterEmailRoutes(r chi.Router) {
 	r.Put("/email/licenses/{id}/assign", h.AssignEmailLicense)
 	r.Put("/email/licenses/{id}/unassign", h.UnassignEmailLicense)
 	r.Put("/email/licenses/{id}/upgrade", h.UpgradeEmailLicense)
+	r.Get("/email/licenses/{id}/upgrade-quote", h.QuoteEmailLicenseUpgrade)
+	r.Put("/email/licenses/{id}/auto-renew", h.SetEmailLicenseAutoRenew)
 	r.Put("/email/licenses/{id}/suspend", h.SuspendEmailLicense)
 	r.Put("/email/licenses/{id}/unsuspend", h.UnsuspendEmailLicense)
 	r.Put("/email/licenses/{id}/expire", h.ExpireEmailLicense)

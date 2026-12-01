@@ -3,6 +3,8 @@ package subscriptions
 import (
 	"testing"
 	"time"
+
+	"github.com/bengobox/subscription-service/internal/ent"
 )
 
 func TestProratedEmailUpgradeCharge(t *testing.T) {
@@ -47,6 +49,22 @@ func TestEmailLicensePolicyFromDays(t *testing.T) {
 	}
 	if p.MaxTenantFailures <= 0 || p.TenantTimeout <= 0 {
 		t.Fatalf("give-up bounds must always be set: %+v", p)
+	}
+}
+
+func TestEmailRenewalPlanLinesGroupsSeatsByPlan(t *testing.T) {
+	lite := &ent.EmailPlan{Code: "EMAIL_LITE", Name: "Lite", PricePerUserMonthly: 100}
+	pro := &ent.EmailPlan{Code: "EMAIL_PRO", Name: "Pro", PricePerUserMonthly: 300}
+	seat := func(p *ent.EmailPlan) *ent.EmailLicense {
+		return &ent.EmailLicense{Edges: ent.EmailLicenseEdges{EmailPlan: p}}
+	}
+	lines := emailRenewalPlanLines([]*ent.EmailLicense{seat(lite), seat(pro), seat(lite), seat(nil)})
+	if len(lines) != 2 {
+		t.Fatalf("lines %v", lines)
+	}
+	first, second := lines[0].(map[string]any), lines[1].(map[string]any)
+	if first["plan_name"] != "Lite" || first["seats"] != 2 || second["plan_name"] != "Pro" || second["seats"] != 1 {
+		t.Fatalf("lines %v", lines)
 	}
 }
 

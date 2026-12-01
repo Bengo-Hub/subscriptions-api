@@ -177,8 +177,18 @@ func TestEmailRenewalBilledOncePerPeriodWithPayLink(t *testing.T) {
 	if got := f.reload(t, lics[0].ID).Metadata[metaRenewalBilledFor]; got != lics[0].ExpiresAt.UTC().Format(time.RFC3339) {
 		t.Fatalf("renewal_billed_for %v", got)
 	}
-	if len(f.events(t, "billing.renewal_due")) != 1 {
+	due := f.events(t, "billing.renewal_due")
+	if len(due) != 1 {
 		t.Fatal("want one renewal_due notification")
+	}
+	// The notice names the plan and its seats, and the licences page gets the pay link.
+	data, _ := due[0].Payload["payload"].(map[string]any)
+	plans, _ := data["plans"].([]any)
+	if len(plans) != 1 || plans[0].(map[string]any)["plan_name"] != "EMAIL_LITE" || data["grace_days"] == nil {
+		t.Fatalf("renewal_due payload %v", data)
+	}
+	if got := f.reload(t, lics[0].ID).Metadata[metaRenewalPayURL]; got != "https://pay.example/i" {
+		t.Fatalf("renewal_pay_url %v", got)
 	}
 
 	// The next daily run bills nothing new for the same period.
@@ -417,5 +427,64 @@ func TestEmailUnsuspendRules(t *testing.T) {
 	unpaid := suspend(EmailSuspendReasonBilling, now.AddDate(0, 0, -10))
 	if _, err := f.svc.UnsuspendEmailLicense(ctx, tenantID, unpaid.ID, true, now); !errors.Is(err, ErrEmailLicenseUnpaid) {
 		t.Fatalf("unsuspend of an unpaid seat: err %v", err)
+	}
+}
+
+func TestEmailAutoRenewOffStopsBillingAndBackOnResumes(t *testing.T) {
+	f := newEmailFixture(t)
+	ctx := context.Background()
+	tenantID := f.tenant(t, nil)
+	lic := f.seats(t, tenantID, "EMAIL_LITE", 1, time.Now().UTC().Add(48*time.Hour))[0]
+
+	if _, err := f.svc.SetEmailLicenseAutoRenew(ctx, tenantID, lic.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.reload(t, lic.ID).Metadata[metaEmailAutoRenew]; got != false {
+		t.Fatalf("auto_renew %v, want false", got)
+	}
+	if n, err := f.svc.BillDueEmailLicenseRenewals(ctx, zap.NewNop(), time.Now().UTC()); err != nil || n != 0 || len(f.treasury.intents) != 0 {
+		t.Fatalf("auto-renew off still billed %d (intents %d) err %v", n, len(f.treasury.intents), err)
+	}
+
+	if _, err := f.svc.SetEmailLicenseAutoRenew(ctx, tenantID, lic.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := f.svc.BillDueEmailLicenseRenewals(ctx, zap.NewNop(), time.Now().UTC()); err != nil || n != 1 {
+		t.Fatalf("auto-renew back on billed %d err %v", n, err)
+	}
+
+	// Another tenant's seat is not found, and an ended seat cannot be switched.
+	if _, err := f.svc.SetEmailLicenseAutoRenew(ctx, f.tenant(t, nil), lic.ID, false); !errors.Is(err, ErrEmailLicenseNotFound) {
+		t.Fatalf("other tenant err %v", err)
+	}
+	f.client.EmailLicense.UpdateOneID(lic.ID).SetStatus(emaillicense.StatusEXPIRED).ExecX(ctx)
+	if _, err := f.svc.SetEmailLicenseAutoRenew(ctx, tenantID, lic.ID, true); !errors.Is(err, ErrEmailLicenseEnded) {
+		t.Fatalf("ended seat err %v", err)
+	}
+}
+
+func TestEmailUpgradeQuoteMatchesTheCharge(t *testing.T) {
+	f := newEmailFixture(t)
+	ctx := context.Background()
+	tenantID := f.tenant(t, nil)
+	now := time.Now().UTC()
+	lic := f.seats(t, tenantID, "EMAIL_LITE", 1, now.AddDate(0, 0, 15))[0]
+
+	q, err := f.svc.QuoteEmailLicenseUpgrade(ctx, tenantID, lic.ID, "EMAIL_PRO", now)
+	if err != nil || q.Amount <= 0 || q.FromPlanCode != "EMAIL_LITE" || q.ToPlanCode != "EMAIL_PRO" {
+		t.Fatalf("quote %+v err %v", q, err)
+	}
+	res, err := f.svc.UpgradeEmailLicense(ctx, tenantID, lic.ID, "EMAIL_PRO", "", now)
+	if err != nil || res.Amount != q.Amount {
+		t.Fatalf("charged %v, quoted %v (err %v)", res.Amount, q.Amount, err)
+	}
+	if f.reload(t, lic.ID).EmailPlanID != f.plans["EMAIL_LITE"].ID {
+		t.Fatal("a quote or an unpaid upgrade changed the plan")
+	}
+	if q, err := f.svc.QuoteEmailLicenseUpgrade(ctx, tenantID, lic.ID, "EMAIL_FREE", now); err != nil || q.Amount != 0 {
+		t.Fatalf("downgrade quote %+v err %v", q, err)
+	}
+	if _, err := f.svc.QuoteEmailLicenseUpgrade(ctx, tenantID, lic.ID, "NOPE", now); !errors.Is(err, ErrUnknownEmailPlan) {
+		t.Fatalf("unknown plan err %v", err)
 	}
 }

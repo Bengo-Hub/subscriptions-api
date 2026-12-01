@@ -51,6 +51,8 @@ const (
 	metaRenewalCollection  = "renewal_collection"     // saved_card or pay_link
 	metaLastRenewalPayment = "last_renewal_intent_id" // payment that last extended the seat
 	metaEmailAutoRenew     = "auto_renew"             // false stops renewal billing for the seat
+	metaRenewalPayURL      = "renewal_pay_url"        // Treasury pay page of that renewal intent
+	metaRenewalAmount      = "renewal_amount"         // total of that renewal payment (all the tenant's seats in it)
 )
 
 // EmailLicensePolicy paces the lifecycle.
@@ -331,6 +333,11 @@ func (s *Service) billTenantEmailRenewal(ctx context.Context, log *zap.Logger, t
 		if intentID != "" {
 			meta[metaRenewalIntentID] = intentID
 		}
+		if payURL != "" {
+			// The licences page offers this as "Pay to reactivate" / "Pay renewal".
+			meta[metaRenewalPayURL] = payURL
+			meta[metaRenewalAmount] = amount
+		}
 		if _, err := tx.EmailLicense.UpdateOneID(lic.ID).SetMetadata(meta).Save(ctx); err != nil {
 			_ = tx.Rollback()
 			return 0, fmt.Errorf("mark renewal billed: %w", err)
@@ -348,6 +355,8 @@ func (s *Service) billTenantEmailRenewal(ctx context.Context, log *zap.Logger, t
 			"intent_id":    intentID,
 			"pay_url":      payURL,
 			"due_at":       earliest.UTC().Format(time.RFC3339),
+			"plans":        emailRenewalPlanLines(lics),
+			"grace_days":   int(s.emailLicensePolicy().Grace / (24 * time.Hour)),
 			"notification": map[string]any{"target": "tenant_admin"},
 		})
 	}
@@ -357,6 +366,31 @@ func (s *Service) billTenantEmailRenewal(ctx context.Context, log *zap.Logger, t
 	log.Info("email licence renewal billed", zap.String("tenant_id", ts.TenantID.String()),
 		zap.Int("seats", len(lics)), zap.Float64("amount", amount), zap.String("collection", collection))
 	return len(lics), nil
+}
+
+// emailRenewalPlanLines summarises a renewal by plan, in first-seen order, for the renewal notice:
+// [{plan_code, plan_name, seats, price_per_seat}].
+func emailRenewalPlanLines(lics []*ent.EmailLicense) []any {
+	var order []string
+	lines := map[string]map[string]any{}
+	for _, lic := range lics {
+		p := lic.Edges.EmailPlan
+		if p == nil {
+			continue
+		}
+		line, ok := lines[p.Code]
+		if !ok {
+			line = map[string]any{"plan_code": p.Code, "plan_name": p.Name, "seats": 0, "price_per_seat": p.PricePerUserMonthly}
+			lines[p.Code] = line
+			order = append(order, p.Code)
+		}
+		line["seats"] = line["seats"].(int) + 1
+	}
+	out := make([]any, 0, len(order))
+	for _, code := range order {
+		out = append(out, lines[code])
+	}
+	return out
 }
 
 func parseEmailRenewalItems(meta map[string]any) ([]emailRenewalItem, error) {
@@ -531,38 +565,14 @@ type EmailLicenseUpgradeResult struct {
 // publishes license.upgraded. One that costs money creates a Treasury intent and changes nothing
 // until it is paid (FulfillEmailLicensePayment), so an upgrade is never free.
 func (s *Service) UpgradeEmailLicense(ctx context.Context, tenantID, licenseID uuid.UUID, planCode, returnURL string, now time.Time) (EmailLicenseUpgradeResult, error) {
-	tsID, err := s.client.TenantSubscription.Query().Where(tenantsubscription.TenantIDEQ(tenantID)).OnlyID(ctx)
+	lic, newPlan, quote, err := s.prepareEmailLicenseUpgrade(ctx, tenantID, licenseID, planCode, now)
 	if err != nil {
-		return EmailLicenseUpgradeResult{}, ErrEmailLicenseNotFound
-	}
-	lic, err := s.client.EmailLicense.Query().
-		Where(emaillicense.ID(licenseID), emaillicense.TenantSubscriptionIDEQ(tsID)).
-		WithEmailPlan().
-		Only(ctx)
-	if err != nil {
-		return EmailLicenseUpgradeResult{}, ErrEmailLicenseNotFound
-	}
-	if emailLicenseEnded(lic) {
-		return EmailLicenseUpgradeResult{}, ErrEmailLicenseEnded
-	}
-	newPlan, err := s.client.EmailPlan.Query().Where(emailplan.CodeEQ(planCode), emailplan.IsActive(true)).Only(ctx)
-	if err != nil {
-		return EmailLicenseUpgradeResult{}, fmt.Errorf("%w %q", ErrUnknownEmailPlan, planCode)
+		return EmailLicenseUpgradeResult{}, err
 	}
 	if lic.EmailPlanID == newPlan.ID {
 		return EmailLicenseUpgradeResult{License: lic}, nil
 	}
-	fromPrice := 0.0
-	fromCode := ""
-	if lic.Edges.EmailPlan != nil {
-		fromPrice, fromCode = lic.Edges.EmailPlan.PricePerUserMonthly, lic.Edges.EmailPlan.Code
-	}
-	billedNext := false
-	if lic.ExpiresAt != nil {
-		billed, _ := lic.Metadata[metaRenewalBilledFor].(string)
-		billedNext = billed == lic.ExpiresAt.UTC().Format(time.RFC3339)
-	}
-	amount := ProratedEmailUpgradeCharge(fromPrice, newPlan.PricePerUserMonthly, lic.ExpiresAt, billedNext, now)
+	fromCode, amount := quote.FromPlanCode, quote.Amount
 
 	if amount <= 0 {
 		tx, err := s.client.Tx(ctx)
@@ -605,6 +615,85 @@ func (s *Service) UpgradeEmailLicense(ctx context.Context, tenantID, licenseID u
 		return EmailLicenseUpgradeResult{}, err
 	}
 	return EmailLicenseUpgradeResult{License: lic, PaymentRequired: true, Amount: amount, Intent: intent}, nil
+}
+
+// EmailLicenseUpgradeQuote is what a plan change would cost now, before anything is created.
+type EmailLicenseUpgradeQuote struct {
+	FromPlanCode string  `json:"from_plan_code"`
+	ToPlanCode   string  `json:"to_plan_code"`
+	Amount       float64 `json:"amount"`
+	Currency     string  `json:"currency"`
+	// NextPeriodBilled means the coming month was already billed at the old price, so the quote
+	// includes a whole month's difference on top of the rest of this month.
+	NextPeriodBilled bool `json:"next_period_billed"`
+}
+
+// QuoteEmailLicenseUpgrade prices a plan change with the same rule UpgradeEmailLicense charges,
+// without creating a payment or changing the seat.
+func (s *Service) QuoteEmailLicenseUpgrade(ctx context.Context, tenantID, licenseID uuid.UUID, planCode string, now time.Time) (EmailLicenseUpgradeQuote, error) {
+	_, _, quote, err := s.prepareEmailLicenseUpgrade(ctx, tenantID, licenseID, planCode, now)
+	return quote, err
+}
+
+func (s *Service) prepareEmailLicenseUpgrade(ctx context.Context, tenantID, licenseID uuid.UUID, planCode string, now time.Time) (*ent.EmailLicense, *ent.EmailPlan, EmailLicenseUpgradeQuote, error) {
+	lic, err := s.tenantEmailLicense(ctx, tenantID, licenseID, true)
+	if err != nil {
+		return nil, nil, EmailLicenseUpgradeQuote{}, err
+	}
+	if emailLicenseEnded(lic) {
+		return nil, nil, EmailLicenseUpgradeQuote{}, ErrEmailLicenseEnded
+	}
+	newPlan, err := s.client.EmailPlan.Query().Where(emailplan.CodeEQ(planCode), emailplan.IsActive(true)).Only(ctx)
+	if err != nil {
+		return nil, nil, EmailLicenseUpgradeQuote{}, fmt.Errorf("%w %q", ErrUnknownEmailPlan, planCode)
+	}
+	q := EmailLicenseUpgradeQuote{ToPlanCode: newPlan.Code, Currency: "KES"}
+	fromPrice := 0.0
+	if lic.Edges.EmailPlan != nil {
+		fromPrice, q.FromPlanCode = lic.Edges.EmailPlan.PricePerUserMonthly, lic.Edges.EmailPlan.Code
+	}
+	if lic.EmailPlanID == newPlan.ID {
+		return lic, newPlan, q, nil
+	}
+	if lic.ExpiresAt != nil {
+		billed, _ := lic.Metadata[metaRenewalBilledFor].(string)
+		q.NextPeriodBilled = billed == lic.ExpiresAt.UTC().Format(time.RFC3339)
+	}
+	q.Amount = ProratedEmailUpgradeCharge(fromPrice, newPlan.PricePerUserMonthly, lic.ExpiresAt, q.NextPeriodBilled, now)
+	return lic, newPlan, q, nil
+}
+
+// tenantEmailLicense loads one of the tenant's seats; any miss is ErrEmailLicenseNotFound.
+func (s *Service) tenantEmailLicense(ctx context.Context, tenantID, licenseID uuid.UUID, withPlan bool) (*ent.EmailLicense, error) {
+	tsID, err := s.client.TenantSubscription.Query().Where(tenantsubscription.TenantIDEQ(tenantID)).OnlyID(ctx)
+	if err != nil {
+		return nil, ErrEmailLicenseNotFound
+	}
+	q := s.client.EmailLicense.Query().Where(emaillicense.ID(licenseID), emaillicense.TenantSubscriptionIDEQ(tsID))
+	if withPlan {
+		q = q.WithEmailPlan()
+	}
+	lic, err := q.Only(ctx)
+	if err != nil {
+		return nil, ErrEmailLicenseNotFound
+	}
+	return lic, nil
+}
+
+// SetEmailLicenseAutoRenew turns renewal billing for one seat on or off (metadata.auto_renew). Off
+// means the seat is not billed again: it keeps working to expires_at, then runs through the usual
+// grace and suspension. A month already billed stays billed.
+func (s *Service) SetEmailLicenseAutoRenew(ctx context.Context, tenantID, licenseID uuid.UUID, on bool) (*ent.EmailLicense, error) {
+	lic, err := s.tenantEmailLicense(ctx, tenantID, licenseID, false)
+	if err != nil {
+		return nil, err
+	}
+	if emailLicenseEnded(lic) {
+		return nil, ErrEmailLicenseEnded
+	}
+	meta := copyMeta(lic.Metadata)
+	meta[metaEmailAutoRenew] = on
+	return s.client.EmailLicense.UpdateOneID(lic.ID).SetMetadata(meta).Save(ctx)
 }
 
 // applyEmailLicensePlan re-denormalises storage and features from the new plan and queues
