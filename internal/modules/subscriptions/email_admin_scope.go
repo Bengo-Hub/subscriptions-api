@@ -126,6 +126,35 @@ func (s *Service) tenantLicenceByEmail(ctx context.Context, tenantID uuid.UUID, 
 	return lic, nil
 }
 
+// EmailLicenceOwner is the tenant and seat that hold a mailbox address.
+type EmailLicenceOwner struct {
+	TenantID  uuid.UUID `json:"tenant_id"`
+	LicenseID uuid.UUID `json:"license_id"`
+	Status    string    `json:"status"`
+}
+
+// EmailLicenceOwnerByEmail finds the seat holding address in any tenant, with the same status
+// filter as tenantLicenceByEmail. Only the platform owner's console uses it (through mail-ui's
+// server), so a platform-owner suspend still goes through the licence rules instead of straight
+// to the mailbox. ErrEmailLicenseNotFound when no seat holds the address.
+func (s *Service) EmailLicenceOwnerByEmail(ctx context.Context, address string) (*EmailLicenceOwner, error) {
+	addr, _, _, err := NormalizeMailboxAddress(address)
+	if err != nil {
+		return nil, ErrEmailLicenseNotFound
+	}
+	lic, err := s.client.EmailLicense.Query().
+		Where(
+			emaillicense.AssignedToEmailEQ(addr),
+			emaillicense.StatusIn(licenceHoldsMailboxStatuses...),
+		).
+		WithTenantSubscription().
+		First(ctx)
+	if err != nil || lic.Edges.TenantSubscription == nil {
+		return nil, ErrEmailLicenseNotFound
+	}
+	return &EmailLicenceOwner{TenantID: lic.Edges.TenantSubscription.TenantID, LicenseID: lic.ID, Status: string(lic.Status)}, nil
+}
+
 // SuspendEmailLicense suspends one of the tenant's active seats and publishes license.suspended,
 // which email-provisioner turns into a locked mailbox. reason defaults to manual; billing is the
 // lifecycle job's alone, and abuse needs the platform (privileged).

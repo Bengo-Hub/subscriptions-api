@@ -3,6 +3,7 @@ package subscriptions
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -104,5 +105,34 @@ func TestEmailSuspendAndUnsuspendByEmail(t *testing.T) {
 	}
 	if f.reload(t, lic.ID).Status != emaillicense.StatusASSIGNED || len(f.events(t, "license.reactivated")) != 1 {
 		t.Fatal("unsuspend by email did not reactivate")
+	}
+}
+
+func TestEmailLicenceOwnerByEmailFindsTheHoldingTenant(t *testing.T) {
+	f := newEmailFixture(t)
+	ctx := context.Background()
+	tenantA := f.tenant(t, nil)
+	// Stored lowercase, as the real assign path does (NormalizeMailboxAddress); the lookup is
+	// given a padded, mixed-case form to prove it normalises its input.
+	addr := "owner-" + uuid.NewString()[:8] + "@codevertexafrica.com"
+	lic := f.assign(t, f.seats(t, tenantA, "EMAIL_LITE", 1, time.Now().UTC().AddDate(0, 1, 0))[0], addr)
+
+	owner, err := f.svc.EmailLicenceOwnerByEmail(ctx, " "+strings.ToUpper(addr[:1])+addr[1:]+" ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner.TenantID != tenantA || owner.LicenseID != lic.ID {
+		t.Fatalf("owner %+v, want tenant %s licence %s", owner, tenantA, lic.ID)
+	}
+	if _, err := f.svc.EmailLicenceOwnerByEmail(ctx, "nobody-"+uuid.NewString()[:8]+"@codevertexafrica.com"); !errors.Is(err, ErrEmailLicenseNotFound) {
+		t.Fatalf("unheld address: err %v", err)
+	}
+	if _, err := f.svc.EmailLicenceOwnerByEmail(ctx, "not an address"); !errors.Is(err, ErrEmailLicenseNotFound) {
+		t.Fatalf("bad address: err %v", err)
+	}
+	// A deleted seat no longer holds the mailbox.
+	f.client.EmailLicense.UpdateOneID(lic.ID).SetStatus(emaillicense.StatusDELETED).ExecX(ctx)
+	if _, err := f.svc.EmailLicenceOwnerByEmail(ctx, addr); !errors.Is(err, ErrEmailLicenseNotFound) {
+		t.Fatalf("deleted seat: err %v", err)
 	}
 }

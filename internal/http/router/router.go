@@ -119,8 +119,11 @@ func New(
 			// mail-ui /admin (Phase 3): a tenant's domains and mailboxes, and suspend/unsuspend by
 			// address under the licence rules. Same in-handler key check.
 			r.Get("/s2s/email/tenants/{tenantID}/mail-scope", emailLicenseHandler.GetEmailMailScope)
+			r.Get("/s2s/email/licenses/owner-by-email", emailLicenseHandler.GetEmailLicenceOwnerByEmail)
 			r.Post("/s2s/email/licenses/suspend-by-email", emailLicenseHandler.SuspendEmailLicenseByEmail)
 			r.Post("/s2s/email/licenses/unsuspend-by-email", emailLicenseHandler.UnsuspendEmailLicenseByEmail)
+			// email-provisioner: every mailbox's plan sending limits, enforced as Stalwart throttles.
+			r.Get("/s2s/email/licenses/sending-limits", emailLicenseHandler.GetEmailSendingLimits)
 		}
 
 		// S2S webhook routes (API key auth handled inside handler)

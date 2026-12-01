@@ -68,6 +68,25 @@ func (h *EmailLicenseHandler) readS2SLicenceInput(w http.ResponseWriter, r *http
 	return in, tenantID, true
 }
 
+// GetEmailLicenceOwnerByEmail handles GET /api/v1/s2s/email/licenses/owner-by-email?email=: the
+// tenant and seat holding the address, or 404. Used by mail-ui for platform-owner actions.
+func (h *EmailLicenseHandler) GetEmailLicenceOwnerByEmail(w http.ResponseWriter, r *http.Request) {
+	if !h.requireServiceKey(w, r) {
+		return
+	}
+	email := strings.TrimSpace(r.URL.Query().Get("email"))
+	if email == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "email is required"})
+		return
+	}
+	owner, err := h.subSvc.EmailLicenceOwnerByEmail(r.Context(), email)
+	if err != nil {
+		h.writeLicenseError(w, "s2s email licence owner lookup failed", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, owner)
+}
+
 // SuspendEmailLicenseByEmail handles POST /api/v1/s2s/email/licenses/suspend-by-email with
 // {tenant_id, email, reason, privileged}. privileged is true only when mail-ui verified the
 // platform owner; it allows reasons other than manual.
