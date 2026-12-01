@@ -116,6 +116,11 @@ func New(
 		// inside the handler).
 		if emailLicenseHandler != nil {
 			r.Post("/s2s/email/licenses/mark-deleted-by-email", emailLicenseHandler.MarkEmailLicenseDeletedByEmail)
+			// mail-ui /admin (Phase 3): a tenant's domains and mailboxes, and suspend/unsuspend by
+			// address under the licence rules. Same in-handler key check.
+			r.Get("/s2s/email/tenants/{tenantID}/mail-scope", emailLicenseHandler.GetEmailMailScope)
+			r.Post("/s2s/email/licenses/suspend-by-email", emailLicenseHandler.SuspendEmailLicenseByEmail)
+			r.Post("/s2s/email/licenses/unsuspend-by-email", emailLicenseHandler.UnsuspendEmailLicenseByEmail)
 		}
 
 		// S2S webhook routes (API key auth handled inside handler)

@@ -481,54 +481,9 @@ func (h *EmailLicenseHandler) SuspendEmailLicense(w http.ResponseWriter, r *http
 
 	var in suspendLicenseInput
 	_ = json.NewDecoder(r.Body).Decode(&in)
-	if in.Reason == "" {
-		in.Reason = "manual"
-	}
-
-	ctx := r.Context()
-	tx, err := h.client.Tx(ctx)
+	updated, err := h.subSvc.SuspendEmailLicense(r.Context(), tenantID, licenseID, in.Reason, httpware.IsPlatformOwner(r.Context()))
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-		return
-	}
-
-	tenantSubID, err := h.resolveTenantSubscriptionID(ctx, tx.Client(), tenantID)
-	if err != nil {
-		_ = tx.Rollback()
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "license not found"})
-		return
-	}
-
-	lic, err := tx.EmailLicense.Query().
-		Where(emaillicense.ID(licenseID), emaillicense.TenantSubscriptionIDEQ(tenantSubID)).
-		Only(ctx)
-	if err != nil {
-		_ = tx.Rollback()
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "license not found"})
-		return
-	}
-
-	updated, err := tx.EmailLicense.UpdateOneID(licenseID).
-		SetStatus("SUSPENDED").
-		SetSuspendReason(in.Reason).
-		Save(ctx)
-	if err != nil {
-		_ = tx.Rollback()
-		h.log.Error("suspend email license failed", zap.Error(err))
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-		return
-	}
-
-	h.subSvc.WriteOutboxEventPublic(ctx, tx, tenantID, "email", licenseID, "license.suspended", map[string]any{
-		"license_id":        licenseID.String(),
-		"assigned_to_email": lic.AssignedToEmail,
-		"domain":            licenceEmailDomain(lic.AssignedToEmail),
-		"suspend_reason":    in.Reason,
-	})
-
-	if err := tx.Commit(); err != nil {
-		h.log.Error("commit suspend email license failed", zap.Error(err))
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+		h.writeLicenseError(w, "suspend email license failed", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, updated)

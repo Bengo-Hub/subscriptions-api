@@ -163,9 +163,11 @@ func (h *EmailLicenseHandler) writeLicenseError(w http.ResponseWriter, logMsg st
 		status = http.StatusBadRequest
 	case errors.Is(err, subscriptions.ErrEmailLicenseEnded),
 		errors.Is(err, subscriptions.ErrEmailLicenseNotSuspended),
-		errors.Is(err, subscriptions.ErrEmailLicenseUnpaid):
+		errors.Is(err, subscriptions.ErrEmailLicenseUnpaid),
+		errors.Is(err, subscriptions.ErrEmailLicenseNotActive):
 		status = http.StatusConflict
-	case errors.Is(err, subscriptions.ErrEmailUnsuspendForbidden):
+	case errors.Is(err, subscriptions.ErrEmailUnsuspendForbidden),
+		errors.Is(err, subscriptions.ErrEmailSuspendReasonForbidden):
 		status = http.StatusForbidden
 	}
 	if status == http.StatusInternalServerError {
