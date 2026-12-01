@@ -15,6 +15,7 @@ import (
 	"github.com/bengobox/subscription-service/internal/modules/billing"
 	"github.com/bengobox/subscription-service/internal/modules/credits"
 	"github.com/bengobox/subscription-service/internal/modules/subscriptions"
+	"github.com/bengobox/subscription-service/internal/platform/backoff"
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
 	"go.uber.org/zap"
@@ -69,6 +70,52 @@ type treasuryPaymentEvent struct {
 // treasuryPaymentConsumerName keys processed_events rows for this consumer.
 const treasuryPaymentConsumerName = "subscription-service-treasury-payments"
 
+// Retry policy for treasury.payment.succeeded. The consumer options (MaxDeliver 5, AckWait 30 s,
+// DeliverNew) are unchanged: nats.go refuses to bind to an existing durable whose config differs.
+const (
+	treasuryPaymentMaxDeliver = 5
+	// treasuryPaymentHandleTimeout stays under the 30 s AckWait so a slow delivery is cancelled
+	// (its transaction rolls back) rather than redelivered while it is still running.
+	treasuryPaymentHandleTimeout = 25 * time.Second
+	treasuryPaymentRetryBase     = 5 * time.Second
+	treasuryPaymentRetryCap      = 2 * time.Minute
+)
+
+// paymentMsg is the part of a JetStream message settle uses; *nats.Msg satisfies it.
+type paymentMsg interface {
+	Ack(opts ...nats.AckOpt) error
+	NakWithDelay(delay time.Duration, opts ...nats.AckOpt) error
+	Metadata() (*nats.MsgMetadata, error)
+}
+
+// settle acks a handled payment event, or hands a failed one back to JetStream after an
+// exponentially growing, jittered delay. On the last delivery JetStream will not redeliver it,
+// so the failure is logged as an error with the event id for a person to reconcile; the message
+// is still nacked, which leaves it in the stream rather than marking it handled.
+func (c *TreasuryPaymentConsumer) settle(msg paymentMsg, eventID string, err error) {
+	if err == nil {
+		if aerr := msg.Ack(); aerr != nil {
+			c.log.Warn("ack treasury.payment.succeeded failed", zap.Error(aerr))
+		}
+		return
+	}
+	attempt := 1
+	if md, mdErr := msg.Metadata(); mdErr == nil && md.NumDelivered > 0 {
+		attempt = int(md.NumDelivered)
+	}
+	delay := backoff.Delay(attempt, treasuryPaymentRetryBase, treasuryPaymentRetryCap)
+	fields := []zap.Field{zap.String("event_id", eventID), zap.Int("attempt", attempt),
+		zap.Int("max_attempts", treasuryPaymentMaxDeliver), zap.Error(err)}
+	if attempt >= treasuryPaymentMaxDeliver {
+		c.log.Error("treasury.payment.succeeded failed on its last attempt; JetStream will not redeliver it, reconcile this payment by hand", fields...)
+	} else {
+		c.log.Error("failed to handle treasury.payment.succeeded, retrying later", append(fields, zap.Duration("retry_in", delay))...)
+	}
+	if nerr := msg.NakWithDelay(delay); nerr != nil {
+		c.log.Warn("nak treasury.payment.succeeded failed", zap.Error(nerr))
+	}
+}
+
 // TreasuryPaymentConsumer listens for treasury.payment.succeeded events:
 //   - card_setup: stores Paystack authorization_code for auto-renewal
 //   - subscription/renewal: activates/renews subscription, earns loyalty credits
@@ -119,17 +166,19 @@ func (c *TreasuryPaymentConsumer) Start(ctx context.Context, js nats.JetStreamCo
 		treasuryPaymentSucceededSubject,
 		"subscription-service-treasury-payments",
 		func(msg *nats.Msg) {
-			if err := c.handle(ctx, msg); err != nil {
-				c.log.Error("failed to handle treasury.payment.succeeded", zap.Error(err))
-				_ = msg.Nak()
-				return
+			hctx, cancel := context.WithTimeout(ctx, treasuryPaymentHandleTimeout)
+			err := c.handle(hctx, msg)
+			cancel()
+			eventID := ""
+			if id, idErr := eventslib.EventIDFromMsg(msg); idErr == nil {
+				eventID = id.String()
 			}
-			_ = msg.Ack()
+			c.settle(msg, eventID, err)
 		},
 		nats.Durable("subscription-service-treasury-payments"),
 		nats.AckExplicit(),
 		nats.DeliverNew(),
-		nats.MaxDeliver(5),
+		nats.MaxDeliver(treasuryPaymentMaxDeliver),
 		nats.AckWait(30*time.Second),
 		nats.ManualAck(),
 	)

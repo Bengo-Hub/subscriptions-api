@@ -490,7 +490,7 @@ func (a *App) Run(ctx context.Context) error {
 
 	// Start email-license expiry job (daily: transitions any EmailLicense past its expires_at to EXPIRED)
 	if a.subscriptionSvc != nil {
-		go jobs.StartEmailLicenseExpiryJob(ctx, a.log, a.subscriptionSvc)
+		go jobs.StartEmailLicenseExpiryJob(ctx, a.log, a.subscriptionSvc, a.cache)
 		a.log.Info("email license expiry job started")
 	}
 

@@ -2,6 +2,7 @@ package subscriptions
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -212,6 +213,9 @@ func (s *Service) FulfillEmailLicensePurchase(ctx context.Context, tenantID, int
 	return created, nil
 }
 
+// ErrExpirySweepPartial marks an ExpireDueLicenses run in which some due licenses failed.
+var ErrExpirySweepPartial = errors.New("email license expiry sweep partially failed")
+
 // ExpireDueLicenses transitions every EmailLicense whose expires_at has
 // passed to EXPIRED and publishes the matching license.expired event —
 // closing plan Part 5's T5 gap: ExpireEmailLicense (the HTTP handler) only
@@ -220,7 +224,9 @@ func (s *Service) FulfillEmailLicensePurchase(ctx context.Context, tenantID, int
 // by a StartEmailLicenseExpiryJob-style background job (internal/jobs),
 // mirroring this package's other lifecycle sweeps (dormancy.go, grace.go).
 // Terminal/inert statuses (EXPIRED, DELETED) are excluded so a re-run is a
-// safe no-op for rows already handled.
+// safe no-op for rows already handled. A row that fails is logged and
+// skipped; the count of such rows comes back as an error wrapping
+// ErrExpirySweepPartial, alongside the number that did expire.
 func (s *Service) ExpireDueLicenses(ctx context.Context, log *zap.Logger) (int, error) {
 	now := time.Now().UTC()
 	due, err := s.client.EmailLicense.Query().
@@ -236,6 +242,9 @@ func (s *Service) ExpireDueLicenses(ctx context.Context, log *zap.Logger) (int, 
 
 	expired := 0
 	for _, lic := range due {
+		if ctx.Err() != nil {
+			break
+		}
 		tx, err := s.client.Tx(ctx)
 		if err != nil {
 			log.Warn("expire-due: begin tx failed", zap.String("license_id", lic.ID.String()), zap.Error(err))
@@ -271,6 +280,10 @@ func (s *Service) ExpireDueLicenses(ctx context.Context, log *zap.Logger) (int, 
 			continue
 		}
 		expired++
+	}
+	// Rows left unexpired stay due, so the caller's retry picks up exactly those.
+	if failed := len(due) - expired; failed > 0 {
+		return expired, fmt.Errorf("%d of %d due licenses not expired: %w", failed, len(due), ErrExpirySweepPartial)
 	}
 	return expired, nil
 }
