@@ -24,6 +24,18 @@ type fakeEmailTreasury struct {
 	intentErr error
 	card      SavedCardCharge
 	cardErr   error
+	// stored answers GetPaymentIntent; reads counts the calls.
+	stored map[uuid.UUID]PaymentIntentInfo
+	reads  int
+}
+
+func (f *fakeEmailTreasury) GetPaymentIntent(_ context.Context, _, intentID uuid.UUID) (PaymentIntentInfo, error) {
+	f.reads++
+	in, ok := f.stored[intentID]
+	if !ok {
+		return PaymentIntentInfo{}, errors.New("payment intent not found")
+	}
+	return in, nil
 }
 
 func (f *fakeEmailTreasury) CreatePaymentIntent(_ context.Context, _ uuid.UUID, req map[string]any) (map[string]any, error) {

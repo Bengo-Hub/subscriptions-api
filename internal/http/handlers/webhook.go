@@ -133,6 +133,20 @@ func (h *WebhookHandler) HandleTreasuryPayment(w http.ResponseWriter, r *http.Re
 			h.log.Warn("card setup failed", zap.String("tenant_id", body.TenantID))
 			break
 		}
+		// An email licence payment never suspends the platform subscription. A renewal's failed
+		// saved-card charge gets its pay link; any other email licence failure changes nothing.
+		if body.ReferenceType == subscriptions.EmailLicenseRefType {
+			intentID, perr := uuid.Parse(body.PaymentIntentID)
+			if perr != nil {
+				break
+			}
+			if _, err := h.svc.HandleEmailLicensePaymentFailed(ctx, tenantID, intentID); err != nil {
+				h.log.Error("failed to handle email licence payment failure via webhook", zap.String("tenant_id", body.TenantID), zap.Error(err))
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to handle email licence payment failure"})
+				return
+			}
+			break
+		}
 		if err := h.markPaymentRequired(ctx, tenantID); err != nil {
 			h.log.Error("failed to mark payment_required via webhook", zap.String("tenant_id", body.TenantID), zap.Error(err))
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to update subscription"})

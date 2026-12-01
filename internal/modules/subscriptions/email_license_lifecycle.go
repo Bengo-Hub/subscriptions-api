@@ -10,12 +10,15 @@ import (
 	"strings"
 	"time"
 
+	entsql "entgo.io/ent/dialect/sql"
+	"entgo.io/ent/dialect/sql/sqljson"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
 	"github.com/bengobox/subscription-service/internal/ent"
 	"github.com/bengobox/subscription-service/internal/ent/emaillicense"
 	"github.com/bengobox/subscription-service/internal/ent/emailplan"
+	"github.com/bengobox/subscription-service/internal/ent/predicate"
 	"github.com/bengobox/subscription-service/internal/ent/tenantsubscription"
 )
 
@@ -112,6 +115,7 @@ func EmailLicensePeriodEnd(from time.Time) time.Time { return from.UTC().AddDate
 type emailLicenseTreasury interface {
 	CreatePaymentIntent(ctx context.Context, tenantID uuid.UUID, req map[string]any) (map[string]any, error)
 	ChargeSavedCard(ctx context.Context, tenantID uuid.UUID, authCode string, req map[string]any) (SavedCardCharge, error)
+	GetPaymentIntent(ctx context.Context, tenantID, intentID uuid.UUID) (PaymentIntentInfo, error)
 }
 
 func (s *Service) emailTreasuryAPI() emailLicenseTreasury {
@@ -246,11 +250,21 @@ func emailRenewalReference(tenantID uuid.UUID, lics []*ent.EmailLicense) string 
 	return fmt.Sprintf("EMAILREN-%s-%s", strings.ToUpper(tenantID.String()[:8]), hex.EncodeToString(h.Sum(nil))[:12])
 }
 
-func (s *Service) billTenantEmailRenewal(ctx context.Context, log *zap.Logger, tsID uuid.UUID, lics []*ent.EmailLicense, now time.Time) (int, error) {
-	ts, err := s.client.TenantSubscription.Get(ctx, tsID)
-	if err != nil {
-		return 0, fmt.Errorf("resolve tenant: %w", err)
-	}
+// emailRenewalBill is one tenant's renewal payment for a set of seats and their current period.
+type emailRenewalBill struct {
+	ts       *ent.TenantSubscription
+	lics     []*ent.EmailLicense
+	amount   float64
+	earliest time.Time
+	items    []any
+	ref      string
+	req      map[string]any
+}
+
+// newEmailRenewalBill prices the next month of lics (each with its EmailPlan edge loaded) and
+// builds the Treasury intent request. The reference is derived from the seats and their period,
+// so the same seats and period always ask Treasury for the same intent.
+func newEmailRenewalBill(ts *ent.TenantSubscription, lics []*ent.EmailLicense) *emailRenewalBill {
 	amount := 0.0
 	items := make([]any, 0, len(lics))
 	earliest := *lics[0].ExpiresAt
@@ -266,13 +280,6 @@ func (s *Service) billTenantEmailRenewal(ctx context.Context, log *zap.Logger, t
 		}
 	}
 	ref := emailRenewalReference(ts.TenantID, lics)
-
-	if amount <= 0 {
-		// Free tier: nothing to collect, extend at once.
-		parsed, _ := parseEmailRenewalItems(map[string]any{"licenses": items})
-		return s.applyEmailLicenseRenewal(ctx, ts.TenantID, "free:"+ref, parsed)
-	}
-
 	seats := "1 seat"
 	if len(lics) > 1 {
 		seats = fmt.Sprintf("%d seats", len(lics))
@@ -294,41 +301,73 @@ func (s *Service) billTenantEmailRenewal(ctx context.Context, log *zap.Logger, t
 			"months":    1,
 		},
 	}
-	api := s.emailTreasuryAPI()
-	collection, intentID, payURL := "pay_link", "", ""
+	return &emailRenewalBill{ts: ts, lics: lics, amount: amount, earliest: earliest, items: items, ref: ref, req: req}
+}
+
+// emailRenewalCardSuffix marks the reference of a renewal's saved-card charge; the pay-link intent
+// of the same seats and period uses the reference without it.
+const emailRenewalCardSuffix = "-CARD"
+
+func (s *Service) billTenantEmailRenewal(ctx context.Context, log *zap.Logger, tsID uuid.UUID, lics []*ent.EmailLicense, now time.Time) (int, error) {
+	ts, err := s.client.TenantSubscription.Get(ctx, tsID)
+	if err != nil {
+		return 0, fmt.Errorf("resolve tenant: %w", err)
+	}
+	bill := newEmailRenewalBill(ts, lics)
+
+	if bill.amount <= 0 {
+		// Free tier: nothing to collect, extend at once.
+		parsed, _ := parseEmailRenewalItems(map[string]any{"licenses": bill.items})
+		return s.applyEmailLicenseRenewal(ctx, ts.TenantID, "free:"+bill.ref, parsed)
+	}
 
 	if authCode, _ := ts.Metadata["paystack_auth_code"].(string); authCode != "" {
-		cardReq := copyMeta(req)
-		cardReq["reference_id"] = ref + "-CARD"
-		charge, err := api.ChargeSavedCard(ctx, ts.TenantID, authCode, cardReq)
+		cardReq := copyMeta(bill.req)
+		cardReq["reference_id"] = bill.ref + emailRenewalCardSuffix
+		charge, err := s.emailTreasuryAPI().ChargeSavedCard(ctx, ts.TenantID, authCode, cardReq)
 		if err != nil {
 			// Outcome unknown. Not marked billed, so the next run asks again with the same
 			// reference, which Treasury answers with the same intent instead of charging twice.
 			return 0, fmt.Errorf("saved card charge outcome unknown: %w", err)
 		}
 		if charge.Failure == "" && charge.Status != "failed" {
-			collection = "saved_card"
-		} else {
-			log.Info("email licence renewal: saved card declined, sending a pay link",
-				zap.String("tenant_id", ts.TenantID.String()), zap.String("reason", charge.Failure))
+			// Accepted (paid, or pending until the card network answers). A later
+			// payment.failed for this charge sends the pay link (HandleEmailLicensePaymentFailed).
+			return s.recordEmailRenewal(ctx, log, bill, "saved_card", "", "", false)
 		}
+		log.Info("email licence renewal: saved card declined, sending a pay link",
+			zap.String("tenant_id", ts.TenantID.String()), zap.String("reason", charge.Failure))
 	}
-	if collection == "pay_link" {
-		out, err := api.CreatePaymentIntent(ctx, ts.TenantID, req)
-		if err != nil {
-			return 0, err
-		}
-		intentID, _ = out["intent_id"].(string)
-		payURL, _ = out["initiate_url"].(string)
-	}
+	return s.sendEmailRenewalPayLink(ctx, log, bill, false)
+}
 
+// sendEmailRenewalPayLink creates the renewal's pay-link intent (reference bill.ref, so a repeat
+// gets the same intent back), saves the link on the seats and queues email.billing.renewal_due.
+// afterCard is set when a saved-card charge of the same period failed after it was accepted.
+func (s *Service) sendEmailRenewalPayLink(ctx context.Context, log *zap.Logger, bill *emailRenewalBill, afterCard bool) (int, error) {
+	out, err := s.emailTreasuryAPI().CreatePaymentIntent(ctx, bill.ts.TenantID, bill.req)
+	if err != nil {
+		return 0, err
+	}
+	intentID, _ := out["intent_id"].(string)
+	payURL, _ := out["initiate_url"].(string)
+	return s.recordEmailRenewal(ctx, log, bill, "pay_link", intentID, payURL, afterCard)
+}
+
+// recordEmailRenewal marks the seats billed for their period and, for a pay link, saves the link
+// and queues email.billing.renewal_due in the same transaction. With afterCard each seat is only
+// updated while it still records the saved-card charge of that period; when another delivery got
+// there first nothing is written and 0 comes back, so the notice goes out once.
+func (s *Service) recordEmailRenewal(ctx context.Context, log *zap.Logger, bill *emailRenewalBill, collection, intentID, payURL string, afterCard bool) (int, error) {
+	ts, lics := bill.ts, bill.lics
 	tx, err := s.client.Tx(ctx)
 	if err != nil {
 		return 0, err
 	}
 	for _, lic := range lics {
+		period := lic.ExpiresAt.UTC().Format(time.RFC3339)
 		meta := copyMeta(lic.Metadata)
-		meta[metaRenewalBilledFor] = lic.ExpiresAt.UTC().Format(time.RFC3339)
+		meta[metaRenewalBilledFor] = period
 		meta[metaRenewalCollection] = collection
 		if intentID != "" {
 			meta[metaRenewalIntentID] = intentID
@@ -336,36 +375,142 @@ func (s *Service) billTenantEmailRenewal(ctx context.Context, log *zap.Logger, t
 		if payURL != "" {
 			// The licences page offers this as "Pay to reactivate" / "Pay renewal".
 			meta[metaRenewalPayURL] = payURL
-			meta[metaRenewalAmount] = amount
+			meta[metaRenewalAmount] = bill.amount
 		}
-		if _, err := tx.EmailLicense.UpdateOneID(lic.ID).SetMetadata(meta).Save(ctx); err != nil {
+		if !afterCard {
+			if _, err := tx.EmailLicense.UpdateOneID(lic.ID).SetMetadata(meta).Save(ctx); err != nil {
+				_ = tx.Rollback()
+				return 0, fmt.Errorf("mark renewal billed: %w", err)
+			}
+			continue
+		}
+		// The row lock this UPDATE takes serialises a concurrent delivery, which then sees the
+		// collection already switched and matches no row.
+		n, err := tx.EmailLicense.Update().
+			Where(emaillicense.ID(lic.ID), emaillicense.ExpiresAtEQ(*lic.ExpiresAt), metadataStringEQ(metaRenewalCollection, "saved_card"),
+				metadataStringEQ(metaRenewalBilledFor, period)).
+			SetMetadata(meta).
+			Save(ctx)
+		if err != nil {
 			_ = tx.Rollback()
-			return 0, fmt.Errorf("mark renewal billed: %w", err)
+			return 0, fmt.Errorf("record renewal pay link: %w", err)
+		}
+		if n == 0 {
+			_ = tx.Rollback()
+			return 0, nil
 		}
 	}
 	if collection == "pay_link" {
 		if payURL == "" && s.uiBaseURL != "" {
 			payURL = strings.TrimRight(s.uiBaseURL, "/") + "/email-hosting"
 		}
-		s.writeOutboxEvent(ctx, tx, ts.TenantID, "email", lics[0].ID, "billing.renewal_due", map[string]any{
+		data := map[string]any{
 			"tenant_id":    ts.TenantID.String(),
-			"amount":       amount,
+			"amount":       bill.amount,
 			"currency":     "KES",
 			"seats":        len(lics),
 			"intent_id":    intentID,
 			"pay_url":      payURL,
-			"due_at":       earliest.UTC().Format(time.RFC3339),
+			"due_at":       bill.earliest.UTC().Format(time.RFC3339),
 			"plans":        emailRenewalPlanLines(lics),
 			"grace_days":   int(s.emailLicensePolicy().Grace / (24 * time.Hour)),
 			"notification": map[string]any{"target": "tenant_admin"},
-		})
+		}
+		if afterCard {
+			data["card_declined"] = true
+		}
+		s.writeOutboxEvent(ctx, tx, ts.TenantID, "email", lics[0].ID, "billing.renewal_due", data)
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
 	log.Info("email licence renewal billed", zap.String("tenant_id", ts.TenantID.String()),
-		zap.Int("seats", len(lics)), zap.Float64("amount", amount), zap.String("collection", collection))
+		zap.Int("seats", len(lics)), zap.Float64("amount", bill.amount), zap.String("collection", collection),
+		zap.Bool("after_card_failure", afterCard))
 	return len(lics), nil
+}
+
+// metadataStringEQ matches licences whose metadata[key] is the string value.
+func metadataStringEQ(key, value string) predicate.EmailLicense {
+	return predicate.EmailLicense(func(sel *entsql.Selector) {
+		sel.Where(sqljson.ValueEQ(sel.C(emaillicense.FieldMetadata), value, sqljson.Path(key)))
+	})
+}
+
+// HandleEmailLicensePaymentFailed reacts to a failed email licence payment. Only the saved-card
+// charge of a renewal matters: it was accepted as pending, so the seats were marked billed and no
+// pay link went out. When it fails, the pay link the declined-card path would have sent is sent
+// now for the same seats and period (same Treasury reference, so a repeat gets the same intent),
+// and email.billing.renewal_due goes out once. A purchase or an upgrade that fails changes
+// nothing, a failed pay-link attempt leaves the link open, and a period already paid is left alone.
+// It returns whether a pay link was sent; an error means Treasury or the database failed and the
+// caller should retry later.
+func (s *Service) HandleEmailLicensePaymentFailed(ctx context.Context, tenantID, intentID uuid.UUID) (bool, error) {
+	if intentID == uuid.Nil {
+		return false, nil
+	}
+	intent, err := s.emailTreasuryAPI().GetPaymentIntent(ctx, tenantID, intentID)
+	if err != nil {
+		return false, err
+	}
+	kind, _ := intent.Metadata["kind"].(string)
+	switch {
+	case intent.ReferenceType != EmailLicenseRefType, kind != EmailPaymentKindRenewal:
+		return false, nil
+	case intent.Status != "failed":
+		return false, nil // settled since, or still pending
+	case !strings.HasSuffix(intent.ReferenceID, emailRenewalCardSuffix):
+		return false, nil // a pay-link attempt failed; the link stays usable
+	}
+	items, err := parseEmailRenewalItems(intent.Metadata)
+	if err != nil {
+		s.log.Error("failed email renewal charge lists no usable seats; send the pay link by hand",
+			zap.String("tenant_id", tenantID.String()), zap.String("intent_id", intentID.String()), zap.Error(err))
+		return false, nil
+	}
+	ts, err := s.client.TenantSubscription.Query().Where(tenantsubscription.TenantIDEQ(tenantID)).Only(ctx)
+	if err != nil {
+		return false, fmt.Errorf("resolve tenant subscription: %w", err)
+	}
+	ids := make([]uuid.UUID, 0, len(items))
+	paidFrom := make(map[uuid.UUID]time.Time, len(items))
+	for _, it := range items {
+		ids = append(ids, it.LicenseID)
+		paidFrom[it.LicenseID] = it.PaidFrom
+	}
+	found, err := s.client.EmailLicense.Query().
+		Where(emaillicense.IDIn(ids...), emaillicense.TenantSubscriptionIDEQ(ts.ID)).
+		WithEmailPlan().
+		Order(ent.Asc(emaillicense.FieldID)).
+		All(ctx)
+	if err != nil {
+		return false, fmt.Errorf("load seats of the failed renewal: %w", err)
+	}
+	var due []*ent.EmailLicense
+	for _, lic := range found {
+		from := paidFrom[lic.ID]
+		period := from.UTC().Format(time.RFC3339)
+		collection, _ := lic.Metadata[metaRenewalCollection].(string)
+		billed, _ := lic.Metadata[metaRenewalBilledFor].(string)
+		switch {
+		case emailLicenseEnded(lic), lic.Edges.EmailPlan == nil:
+		case lic.ExpiresAt == nil || !lic.ExpiresAt.Equal(from):
+			// Renewed past that period already (paid another way), or not the billed period.
+		case billed != period || collection != "saved_card":
+			// The pay link for this period is already out.
+		default:
+			due = append(due, lic)
+		}
+	}
+	if len(due) == 0 {
+		return false, nil
+	}
+	bill := newEmailRenewalBill(ts, due)
+	if bill.amount <= 0 {
+		return false, nil
+	}
+	n, err := s.sendEmailRenewalPayLink(ctx, s.log, bill, true)
+	return n > 0, err
 }
 
 // emailRenewalPlanLines summarises a renewal by plan, in first-seen order, for the renewal notice:

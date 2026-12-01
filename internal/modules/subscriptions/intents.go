@@ -72,6 +72,33 @@ func (s *Service) CreatePaymentIntent(ctx context.Context, tenantID uuid.UUID, r
 	return out, nil
 }
 
+// PaymentIntentInfo is what a failure handler reads back from a Treasury intent, whatever its status.
+type PaymentIntentInfo struct {
+	ReferenceID   string         `json:"reference_id"`
+	ReferenceType string         `json:"reference_type"`
+	Status        string         `json:"status"`
+	Metadata      map[string]any `json:"metadata"`
+}
+
+// GetPaymentIntent reads back a Treasury payment intent of tenantID in any status.
+func (s *Service) GetPaymentIntent(ctx context.Context, tenantID, intentID uuid.UUID) (PaymentIntentInfo, error) {
+	if s.treasuryClient == nil {
+		return PaymentIntentInfo{}, fmt.Errorf("payment service unavailable")
+	}
+	resp, err := s.treasuryClient.Get(ctx, TreasuryIntentsPath(tenantID)+"/"+intentID.String(), s.treasuryHeaders())
+	if err != nil || !resp.IsSuccess() {
+		return PaymentIntentInfo{}, TreasuryFailure(fmt.Sprintf("fetch payment intent %s", intentID), resp, err)
+	}
+	var out PaymentIntentInfo
+	if err := resp.DecodeJSON(&out); err != nil {
+		return PaymentIntentInfo{}, fmt.Errorf("decode payment intent: %w", err)
+	}
+	if out.Metadata == nil {
+		out.Metadata = map[string]any{}
+	}
+	return out, nil
+}
+
 // SettledPurchase is a Treasury payment intent that paid for a platform purchase.
 type SettledPurchase struct {
 	Amount   float64

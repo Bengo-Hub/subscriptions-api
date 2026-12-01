@@ -50,6 +50,8 @@ type treasuryPaymentEvent struct {
 		CardType          string      `json:"card_type"`
 		CardExpMonth      string      `json:"card_exp_month"`
 		CardExpYear       string      `json:"card_exp_year"`
+		// Metadata is the intent's metadata (Treasury's payment.* events carry it).
+		Metadata map[string]any `json:"metadata"`
 	} `json:"payload"`
 	// Also accept flat structure (some publishers embed payload at top-level)
 	TenantID          string      `json:"tenant_id"`
@@ -93,9 +95,14 @@ type paymentMsg interface {
 // so the failure is logged as an error with the event id for a person to reconcile; the message
 // is still nacked, which leaves it in the stream rather than marking it handled.
 func (c *TreasuryPaymentConsumer) settle(msg paymentMsg, eventID string, err error) {
+	c.settleSubject(msg, treasuryPaymentSucceededSubject, eventID, err)
+}
+
+// settleSubject is settle for any of this consumer's subjects (named in the logs).
+func (c *TreasuryPaymentConsumer) settleSubject(msg paymentMsg, subject, eventID string, err error) {
 	if err == nil {
 		if aerr := msg.Ack(); aerr != nil {
-			c.log.Warn("ack treasury.payment.succeeded failed", zap.Error(aerr))
+			c.log.Warn("ack "+subject+" failed", zap.Error(aerr))
 		}
 		return
 	}
@@ -107,12 +114,12 @@ func (c *TreasuryPaymentConsumer) settle(msg paymentMsg, eventID string, err err
 	fields := []zap.Field{zap.String("event_id", eventID), zap.Int("attempt", attempt),
 		zap.Int("max_attempts", treasuryPaymentMaxDeliver), zap.Error(err)}
 	if attempt >= treasuryPaymentMaxDeliver {
-		c.log.Error("treasury.payment.succeeded failed on its last attempt; JetStream will not redeliver it, reconcile this payment by hand", fields...)
+		c.log.Error(subject+" failed on its last attempt; JetStream will not redeliver it, reconcile this payment by hand", fields...)
 	} else {
-		c.log.Error("failed to handle treasury.payment.succeeded, retrying later", append(fields, zap.Duration("retry_in", delay))...)
+		c.log.Error("failed to handle "+subject+", retrying later", append(fields, zap.Duration("retry_in", delay))...)
 	}
 	if nerr := msg.NakWithDelay(delay); nerr != nil {
-		c.log.Warn("nak treasury.payment.succeeded failed", zap.Error(nerr))
+		c.log.Warn("nak "+subject+" failed", zap.Error(nerr))
 	}
 }
 
@@ -185,7 +192,99 @@ func (c *TreasuryPaymentConsumer) Start(ctx context.Context, js nats.JetStreamCo
 
 	c.log.Info("treasury.payment.succeeded consumer started")
 
+	// Failed payments: a renewal's saved-card charge that was accepted as pending and then
+	// failed gets its pay link here. Same bounded, spaced-out retries as the success subject.
+	eventslib.SubscribeQueueWithRebind(
+		c.log,
+		js,
+		"treasury",
+		treasuryPaymentFailedSubject,
+		treasuryPaymentFailedConsumerName,
+		func(msg *nats.Msg) {
+			hctx, cancel := context.WithTimeout(ctx, treasuryPaymentHandleTimeout)
+			err := c.handleFailed(hctx, msg)
+			cancel()
+			eventID := ""
+			if id, idErr := eventslib.EventIDFromMsg(msg); idErr == nil {
+				eventID = id.String()
+			}
+			c.settleSubject(msg, treasuryPaymentFailedSubject, eventID, err)
+		},
+		nats.Durable(treasuryPaymentFailedConsumerName),
+		nats.AckExplicit(),
+		nats.DeliverNew(),
+		nats.MaxDeliver(treasuryPaymentMaxDeliver),
+		nats.AckWait(30*time.Second),
+		nats.ManualAck(),
+	)
+	c.log.Info("treasury.payment.failed consumer started")
+
 	<-ctx.Done()
+	return nil
+}
+
+const (
+	treasuryPaymentFailedSubject = "treasury.payment.failed"
+	// treasuryPaymentFailedConsumerName is the durable and the processed_events key of the
+	// failure subscription.
+	treasuryPaymentFailedConsumerName = "subscription-service-treasury-payment-failures"
+)
+
+// handleFailed handles treasury.payment.failed. Only an email licence renewal matters today (see
+// Service.HandleEmailLicensePaymentFailed); every other failure is acknowledged untouched. The
+// payload's metadata and reference skip the Treasury read for failures that cannot qualify.
+func (c *TreasuryPaymentConsumer) handleFailed(ctx context.Context, msg *nats.Msg) error {
+	var ev treasuryPaymentEvent
+	if err := json.Unmarshal(msg.Data, &ev); err != nil {
+		c.log.Warn("could not parse treasury payment failure event, skipping", zap.Error(err))
+		return nil
+	}
+	refType := ev.Payload.ReferenceType
+	if refType == "" {
+		refType = ev.ReferenceType
+	}
+	if refType != subscriptions.EmailLicenseRefType || c.svc == nil {
+		return nil
+	}
+	if kind, ok := ev.Payload.Metadata["kind"].(string); ok && kind != subscriptions.EmailPaymentKindRenewal {
+		return nil // a purchase or an upgrade that failed changes nothing
+	}
+	var eventID uuid.UUID
+	if id, err := eventslib.EventIDFromMsg(msg); err == nil {
+		eventID = id
+	}
+	if c.idem != nil && eventID != uuid.Nil {
+		if done, err := c.idem.AlreadyProcessed(ctx, eventID, treasuryPaymentFailedConsumerName); err == nil && done {
+			return nil
+		}
+	}
+	tenantIDStr := ev.Payload.TenantID
+	if tenantIDStr == "" {
+		tenantIDStr = ev.TenantID
+	}
+	tenantID, err := uuid.Parse(tenantIDStr)
+	if err != nil {
+		c.log.Warn("invalid tenant_id in treasury payment failure event", zap.String("tenant_id", tenantIDStr))
+		return nil
+	}
+	intentID, err := uuid.Parse(ev.Payload.IntentID)
+	if err != nil {
+		c.log.Warn("email licence payment failure without a valid intent id, skipping", zap.String("tenant_id", tenantIDStr))
+		return nil
+	}
+	sent, err := c.svc.HandleEmailLicensePaymentFailed(ctx, tenantID, intentID)
+	if err != nil {
+		return fmt.Errorf("email licence renewal failure %s: %w", intentID, err)
+	}
+	if sent {
+		c.log.Info("email licence renewal card charge failed; pay link sent",
+			zap.String("tenant_id", tenantIDStr), zap.String("intent_id", intentID.String()))
+	}
+	if c.idem != nil && eventID != uuid.Nil {
+		if err := c.idem.MarkProcessed(ctx, eventID, treasuryPaymentFailedConsumerName); err != nil {
+			c.log.Warn("failed to mark treasury payment failure event processed", zap.Error(err))
+		}
+	}
 	return nil
 }
 
