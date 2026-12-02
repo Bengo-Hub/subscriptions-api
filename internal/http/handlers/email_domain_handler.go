@@ -284,9 +284,9 @@ func (h *EmailLicenseHandler) VerifyEmailDomain(w http.ResponseWriter, r *http.R
 // may assign licenses on regardless of custom-domain onboarding status.
 const platformSharedDomain = subscriptions.PlatformSharedEmailDomain
 
-// emailDomainAllowed enforces the domain gate for AssignEmailLicense: the
-// target address's domain must be the shared platform domain, or one of
-// this tenant's own TenantEmailDomain rows with status=VERIFIED.
+// emailDomainAllowed is the former handler-side domain gate. Since 2026-12-02
+// Service.AssignEmailLicense applies the same rule for every caller; this copy
+// is unused and can go in a cleanup.
 func (h *EmailLicenseHandler) emailDomainAllowed(ctx context.Context, tenantID uuid.UUID, email string) (bool, string) {
 	parts := strings.SplitN(email, "@", 2)
 	if len(parts) != 2 || parts[1] == "" {

@@ -122,6 +122,10 @@ func New(
 			r.Get("/s2s/email/licenses/owner-by-email", emailLicenseHandler.GetEmailLicenceOwnerByEmail)
 			r.Post("/s2s/email/licenses/suspend-by-email", emailLicenseHandler.SuspendEmailLicenseByEmail)
 			r.Post("/s2s/email/licenses/unsuspend-by-email", emailLicenseHandler.UnsuspendEmailLicenseByEmail)
+			// Seats list, assign and unassign from the admin console (Phase 3, 2026-12-02).
+			r.Get("/s2s/email/licenses", emailLicenseHandler.ListEmailSeatsS2S)
+			r.Post("/s2s/email/licenses/assign", emailLicenseHandler.AssignEmailLicenseS2S)
+			r.Post("/s2s/email/licenses/unassign-by-email", emailLicenseHandler.UnassignEmailLicenseByEmailS2S)
 			// email-provisioner: every mailbox's plan sending limits, enforced as Stalwart throttles.
 			r.Get("/s2s/email/licenses/sending-limits", emailLicenseHandler.GetEmailSendingLimits)
 		}

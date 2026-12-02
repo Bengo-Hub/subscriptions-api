@@ -159,8 +159,18 @@ func (h *EmailLicenseHandler) writeLicenseError(w http.ResponseWriter, logMsg st
 	switch {
 	case errors.Is(err, subscriptions.ErrEmailLicenseNotFound):
 		status = http.StatusNotFound
-	case errors.Is(err, subscriptions.ErrUnknownEmailPlan):
+	case errors.Is(err, subscriptions.ErrUnknownEmailPlan),
+		errors.Is(err, subscriptions.ErrEmailAssignInvalid):
 		status = http.StatusBadRequest
+	case errors.Is(err, subscriptions.ErrEmailAssignConflict):
+		status = http.StatusConflict
+	case errors.Is(err, subscriptions.ErrEmailMailServerUnavailable):
+		// The cause stays in the log; the caller gets the plain message.
+		h.log.Warn(logMsg, zap.Error(err))
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": subscriptions.ErrEmailMailServerUnavailable.Error()})
+		return
+	case errors.Is(err, subscriptions.ErrEmailUnassignForbidden):
+		status = http.StatusForbidden
 	case errors.Is(err, subscriptions.ErrEmailLicenseEnded),
 		errors.Is(err, subscriptions.ErrEmailLicenseNotSuspended),
 		errors.Is(err, subscriptions.ErrEmailLicenseUnpaid),

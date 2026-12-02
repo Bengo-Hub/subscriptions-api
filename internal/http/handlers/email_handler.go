@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strings"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -241,105 +239,14 @@ func (h *EmailLicenseHandler) AssignEmailLicense(w http.ResponseWriter, r *http.
 
 	var in assignLicenseInput
 	_ = json.NewDecoder(r.Body).Decode(&in)
-	address, localPart, domain, err := subscriptions.NormalizeMailboxAddress(in.Email)
+	updated, err := h.subSvc.AssignEmailLicense(r.Context(), subscriptions.EmailLicenseAssignInput{
+		TenantID:    tenantID,
+		LicenseID:   licenseID,
+		Email:       in.Email,
+		NotifyEmail: in.NotifyEmail,
+	}, h.mailboxExists)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "a valid email address is required"})
-		return
-	}
-	in.NotifyEmail = strings.TrimSpace(in.NotifyEmail)
-
-	ctx := r.Context()
-
-	// Domain gate: the shared platform domain, or one of the tenant's own
-	// VERIFIED custom domains, never an unverified or unowned domain.
-	if allowed, reason := h.emailDomainAllowed(ctx, tenantID, address); !allowed {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": reason})
-		return
-	}
-	if subscriptions.IsReservedSharedAddress(localPart, domain) {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": fmt.Sprintf("%s is reserved for the platform, choose another address", address)})
-		return
-	}
-
-	tenantSubID, err := h.resolveTenantSubscriptionID(ctx, h.client, tenantID)
-	if err != nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "license not found"})
-		return
-	}
-	lic, err := h.client.EmailLicense.Query().
-		Where(emaillicense.ID(licenseID), emaillicense.TenantSubscriptionIDEQ(tenantSubID)).
-		Only(ctx)
-	if err != nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "license not found"})
-		return
-	}
-	sameAddressRetry := lic.Status == emaillicense.StatusASSIGNED && lic.AssignedToEmail != nil && strings.EqualFold(*lic.AssignedToEmail, address)
-	if lic.Status != emaillicense.StatusAVAILABLE && !sameAddressRetry {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": fmt.Sprintf("licence is %s; only an available licence can be assigned", lic.Status)})
-		return
-	}
-
-	taken, err := subscriptions.MailboxAddressTaken(ctx, h.client, address, licenseID)
-	if err != nil {
-		h.log.Error("check mailbox address ownership failed", zap.Error(err))
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-		return
-	}
-	if taken {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": fmt.Sprintf("%s is already in use", address)})
-		return
-	}
-	if !sameAddressRetry {
-		exists, err := h.mailboxExists(ctx, address)
-		if err != nil {
-			h.log.Warn("mailbox existence check failed, refusing assignment", zap.String("email", address), zap.Error(err))
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "the mail server could not be reached, try again shortly"})
-			return
-		}
-		if exists {
-			writeJSON(w, http.StatusConflict, map[string]string{"error": fmt.Sprintf("%s already exists on the mail server", address)})
-			return
-		}
-	}
-
-	tx, err := h.client.Tx(ctx)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-		return
-	}
-	update := tx.EmailLicense.UpdateOneID(licenseID).
-		SetAssignedToEmail(address).
-		SetStatus(emaillicense.StatusASSIGNED)
-	if !sameAddressRetry {
-		update = update.SetAssignedAt(time.Now().UTC())
-	}
-	if in.NotifyEmail != "" {
-		meta := map[string]any{}
-		for k, v := range lic.Metadata {
-			meta[k] = v
-		}
-		meta["notify_email"] = in.NotifyEmail
-		update = update.SetMetadata(meta)
-	}
-	updated, err := update.Save(ctx)
-	if err != nil {
-		_ = tx.Rollback()
-		h.log.Error("assign email license failed", zap.Error(err))
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-		return
-	}
-
-	h.subSvc.WriteOutboxEventPublic(ctx, tx, tenantID, "email", licenseID, "license.assigned", map[string]any{
-		"license_id":        licenseID.String(),
-		"assigned_to_email": address,
-		"domain":            domain,
-		"storage_quota_gb":  updated.StorageQuotaGB,
-		"notify_email":      in.NotifyEmail,
-	})
-
-	if err := tx.Commit(); err != nil {
-		h.log.Error("commit email license assignment failed", zap.Error(err))
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+		h.writeLicenseError(w, "assign email license failed", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, updated)
@@ -403,50 +310,9 @@ func (h *EmailLicenseHandler) UnassignEmailLicense(w http.ResponseWriter, r *htt
 		return
 	}
 
-	ctx := r.Context()
-	tx, err := h.client.Tx(ctx)
+	updated, err := h.subSvc.UnassignEmailLicense(r.Context(), tenantID, licenseID, httpware.IsPlatformOwner(r.Context()))
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-		return
-	}
-
-	tenantSubID, err := h.resolveTenantSubscriptionID(ctx, tx.Client(), tenantID)
-	if err != nil {
-		_ = tx.Rollback()
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "license not found"})
-		return
-	}
-
-	lic, err := tx.EmailLicense.Query().
-		Where(emaillicense.ID(licenseID), emaillicense.TenantSubscriptionIDEQ(tenantSubID)).
-		Only(ctx)
-	if err != nil {
-		_ = tx.Rollback()
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "license not found"})
-		return
-	}
-
-	previousEmail := lic.AssignedToEmail
-	updated, err := tx.EmailLicense.UpdateOneID(licenseID).
-		ClearAssignedToEmail().
-		SetStatus("AVAILABLE").
-		Save(ctx)
-	if err != nil {
-		_ = tx.Rollback()
-		h.log.Error("unassign email license failed", zap.Error(err))
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-		return
-	}
-
-	h.subSvc.WriteOutboxEventPublic(ctx, tx, tenantID, "email", licenseID, "license.unassigned", map[string]any{
-		"license_id":        licenseID.String(),
-		"assigned_to_email": previousEmail,
-		"domain":            licenceEmailDomain(previousEmail),
-	})
-
-	if err := tx.Commit(); err != nil {
-		h.log.Error("commit unassign email license failed", zap.Error(err))
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+		h.writeLicenseError(w, "unassign email license failed", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, updated)

@@ -11,6 +11,8 @@ import (
 	"go.uber.org/zap"
 
 	httpware "github.com/Bengo-Hub/httpware"
+
+	"github.com/bengobox/subscription-service/internal/modules/subscriptions"
 )
 
 // Service-to-service email routes for the webmail admin console (mail-ui /admin, Phase 3 of the
@@ -119,6 +121,86 @@ func (h *EmailLicenseHandler) UnsuspendEmailLicenseByEmail(w http.ResponseWriter
 	updated, err := h.subSvc.UnsuspendEmailLicenseByEmail(r.Context(), tenantID, in.Email, in.Privileged, time.Now().UTC())
 	if err != nil {
 		h.writeLicenseError(w, "s2s unsuspend email license failed", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+// ListEmailSeatsS2S handles GET /api/v1/s2s/email/licenses?tenant_id=<uuid> (one tenant's seats)
+// or ?all=1 (every tenant's, for the platform owner's console). Deleted seats are left out.
+func (h *EmailLicenseHandler) ListEmailSeatsS2S(w http.ResponseWriter, r *http.Request) {
+	if !h.requireServiceKey(w, r) {
+		return
+	}
+	q := r.URL.Query()
+	var tenant *uuid.UUID
+	if q.Get("all") != "1" {
+		id, err := uuid.Parse(strings.TrimSpace(q.Get("tenant_id")))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "tenant_id (or all=1) is required"})
+			return
+		}
+		tenant = &id
+	}
+	seats, err := h.subSvc.ListEmailSeats(r.Context(), tenant)
+	if err != nil {
+		h.writeLicenseError(w, "s2s list email seats failed", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"seats": seats})
+}
+
+type s2sAssignInput struct {
+	TenantID    string `json:"tenant_id"`
+	LicenseID   string `json:"license_id"`
+	Email       string `json:"email"`
+	NotifyEmail string `json:"notify_email"`
+}
+
+// AssignEmailLicenseS2S handles POST /api/v1/s2s/email/licenses/assign with {tenant_id,
+// license_id, email, notify_email}: the same rules as the tenant's own assign route.
+func (h *EmailLicenseHandler) AssignEmailLicenseS2S(w http.ResponseWriter, r *http.Request) {
+	if !h.requireServiceKey(w, r) {
+		return
+	}
+	var in s2sAssignInput
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
+		return
+	}
+	tenantID, err1 := uuid.Parse(strings.TrimSpace(in.TenantID))
+	licenseID, err2 := uuid.Parse(strings.TrimSpace(in.LicenseID))
+	if err1 != nil || err2 != nil || strings.TrimSpace(in.Email) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "tenant_id, license_id and email are required"})
+		return
+	}
+	updated, err := h.subSvc.AssignEmailLicense(r.Context(), subscriptions.EmailLicenseAssignInput{
+		TenantID:    tenantID,
+		LicenseID:   licenseID,
+		Email:       in.Email,
+		NotifyEmail: in.NotifyEmail,
+	}, h.mailboxExists)
+	if err != nil {
+		h.writeLicenseError(w, "s2s assign email license failed", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+// UnassignEmailLicenseByEmailS2S handles POST /api/v1/s2s/email/licenses/unassign-by-email with
+// {tenant_id, email, privileged}. privileged is true only when mail-ui verified the platform owner
+// (it may unassign a seat suspended for abuse).
+func (h *EmailLicenseHandler) UnassignEmailLicenseByEmailS2S(w http.ResponseWriter, r *http.Request) {
+	if !h.requireServiceKey(w, r) {
+		return
+	}
+	in, tenantID, ok := h.readS2SLicenceInput(w, r)
+	if !ok {
+		return
+	}
+	updated, err := h.subSvc.UnassignEmailLicenseByEmail(r.Context(), tenantID, in.Email, in.Privileged)
+	if err != nil {
+		h.writeLicenseError(w, "s2s unassign email license failed", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, updated)
