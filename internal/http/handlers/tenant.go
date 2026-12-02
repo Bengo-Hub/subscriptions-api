@@ -12,9 +12,8 @@ import (
 // When present they select which tenant to manage; when absent the request is
 // treated as platform-wide and "" is returned.
 //
-// Regular tenants: MUST have a resolvable tenant ID. The function checks the
-// X-Tenant-ID header first (apiClient always sends it), then falls back to
-// the tenant ID embedded in the JWT claims.
+// Regular tenants: the tenant TenantV2 resolved and checked against the token; the
+// X-Tenant-ID header is never read directly for them.
 func resolveTenantID(r *http.Request) string {
 	ctx := r.Context()
 
@@ -31,10 +30,8 @@ func resolveTenantID(r *http.Request) string {
 		return ""
 	}
 
-	// Regular tenant: check explicit header first, then JWT claims (both should
-	// be the same — apiClient sends X-Tenant-ID from localStorage; JWT is authoritative)
-	if h := r.Header.Get("X-Tenant-ID"); h != "" {
-		return h
-	}
+	// Regular tenant: the tenant TenantV2 resolved from the token. The raw X-Tenant-ID header is
+	// never trusted here; it was safe only because the enforced TenantV2 happens to run first
+	// (audit 2026-12-02).
 	return httpware.GetTenantID(ctx)
 }
