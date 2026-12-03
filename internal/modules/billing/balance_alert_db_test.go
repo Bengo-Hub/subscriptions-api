@@ -115,3 +115,41 @@ func TestBalanceAlertOverageServiceEmpties(t *testing.T) {
 		t.Fatalf("sms alert = %v", a)
 	}
 }
+
+// The bundle line is a platform default every tenant inherits, and a tenant's own row overrides
+// it (owner, 3 December 2026).
+func TestBalanceAlertBundleLineInheritedAndOverridden(t *testing.T) {
+	f := newLedgerFixture(t)
+	ctx := context.Background()
+	if _, err := f.db.Exec(`INSERT INTO service_configs (id, tenant_id, config_key, config_value, config_type, description, is_secret, created_at, updated_at)
+		VALUES (gen_random_uuid(), NULL, $1, '30', 'int', '', false, now(), now())`, ConfigLowBalanceUnits); err != nil {
+		t.Fatal(err)
+	}
+	InvalidateLowMarks(nil)
+	f.credit(t, ServiceETIMS, 60)
+	if res, err := f.svc.DeductTokens(ctx, DeductInput{TenantID: f.tenantID, ServiceTag: ServiceETIMS, Tokens: 25}); err != nil || !res.Allowed {
+		t.Fatal(err)
+	}
+	if a := f.alerts(t); len(a) != 0 {
+		t.Fatalf("35 left is above the platform line of 30: %v", a)
+	}
+
+	if _, err := f.db.Exec(`INSERT INTO service_configs (id, tenant_id, config_key, config_value, config_type, description, is_secret, created_at, updated_at)
+		VALUES (gen_random_uuid(), $1, $2, '10', 'int', '', false, now(), now())`, f.tenantID, ConfigLowBalanceUnits); err != nil {
+		t.Fatal(err)
+	}
+	InvalidateLowMarks(&f.tenantID)
+	if res, err := f.svc.DeductTokens(ctx, DeductInput{TenantID: f.tenantID, ServiceTag: ServiceETIMS, Tokens: 10}); err != nil || !res.Allowed {
+		t.Fatal(err)
+	}
+	if a := f.alerts(t); len(a) != 0 {
+		t.Fatalf("25 left is above the tenant's own line of 10: %v", a)
+	}
+	if res, err := f.svc.DeductTokens(ctx, DeductInput{TenantID: f.tenantID, ServiceTag: ServiceETIMS, Tokens: 16}); err != nil || !res.Allowed {
+		t.Fatal(err)
+	}
+	a := f.alerts(t)
+	if len(a) != 1 || a[0]["level"] != "low" || a[0]["threshold"] != 10.0 {
+		t.Fatalf("tenant line alert = %v", a)
+	}
+}

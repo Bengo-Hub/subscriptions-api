@@ -270,6 +270,9 @@ func New(
 			if creditsHandler != nil {
 				r.Get("/credits", creditsHandler.List)
 				r.Get("/credits/referrals", creditsHandler.Referrals)
+				r.Get("/credits/alert-settings", creditsHandler.GetAlertSettings)
+				r.Put("/credits/alert-settings", creditsHandler.SetAlertSettings)
+				r.Post("/credits/purchase-mix", creditsHandler.PurchaseMix)
 				r.Get("/credits/{service}/transactions", creditsHandler.Transactions)
 				r.Post("/credits/{service}/purchase", creditsHandler.Purchase)
 				r.Post("/credits/{service}/auto-renew", creditsHandler.SetAutoRenew)

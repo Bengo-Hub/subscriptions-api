@@ -13,6 +13,7 @@ import (
 
 	events "github.com/Bengo-Hub/shared-events"
 	"github.com/Bengo-Hub/shared-events/balancealert"
+	"github.com/google/uuid"
 )
 
 // Low-balance alerts for every metered service in credit_services.go.
@@ -27,7 +28,9 @@ import (
 //     otherwise (prepaid-only services such as eTIMS API tokens);
 //   - the low mark is billing.low_balance_threshold (default 20%) of the period's total, which
 //     is the allowance plus the bundle when the allowance was reset; a service without an
-//     allowance uses the bundle wallet's own low_balance_threshold;
+//     allowance uses billing.low_balance_units, else the bundle wallet's own
+//     low_balance_threshold. Both keys have a platform default every tenant inherits and an
+//     optional tenant override (lowMarksFor);
 //   - "once" is per tenant, service, level and month, re-armed by any top-up (the bundle
 //     wallet's lifetime_granted is the epoch).
 //
@@ -36,8 +39,15 @@ import (
 // nothing and a committed one raises it exactly once. A new metered service needs only its
 // registry entry.
 
-// ConfigLowBalanceThreshold is the platform ServiceConfig key for the low mark ratio.
+// ConfigLowBalanceThreshold is the ServiceConfig key for the low mark ratio of a service with a
+// recurring allowance. The platform row (tenant_id NULL) is the default every tenant inherits; a
+// tenant row overrides it for that tenant.
 const ConfigLowBalanceThreshold = "billing.low_balance_threshold"
+
+// ConfigLowBalanceUnits is the ServiceConfig key for the low mark, in units, of a service with no
+// recurring allowance (bought bundles only, such as WhatsApp credits). Platform row = default,
+// tenant row = override; with neither, the wallet's own low_balance_threshold (50) applies.
+const ConfigLowBalanceUnits = "billing.low_balance_units"
 
 // ledgerAlertKey is the ledger metadata key that records an alert claim.
 const ledgerAlertKey = "balance_alert"
@@ -62,32 +72,109 @@ func buyCreditsURL() string {
 	return buyCreditsBase + "/billing"
 }
 
-// lowRatio caches the configured ratio for a few minutes, so a spend never waits on it.
-var lowRatio = struct {
+// LowMarks are the low-balance alert lines that apply to one tenant.
+type LowMarks struct {
+	// Ratio of the period total, for a service with a recurring allowance.
+	Ratio float64
+	// Units for a bundle-only service; UnitsSet is false when nothing is configured, so the
+	// wallet's own low_balance_threshold applies.
+	Units    int64
+	UnitsSet bool
+}
+
+// ParseLowRatio accepts a ratio strictly between 0 and 1.
+func ParseLowRatio(raw string) (float64, bool) {
+	f, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	return f, err == nil && f > 0 && f < 1
+}
+
+// ParseLowUnits accepts a whole number of units from 0 (alert only when empty) up.
+func ParseLowUnits(raw string) (int64, bool) {
+	n, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+	return n, err == nil && n >= 0
+}
+
+// lowMarksCache holds each tenant's resolved marks for a few minutes, so a spend never waits on
+// the lookup. It is bounded, and a settings change drops the entry (InvalidateLowMarks).
+var lowMarksCache = struct {
 	sync.Mutex
-	v  float64
+	m map[uuid.UUID]cachedLowMarks
+}{m: map[uuid.UUID]cachedLowMarks{}}
+
+type cachedLowMarks struct {
+	v  LowMarks
 	at time.Time
-}{}
+}
 
-const lowRatioTTL = 5 * time.Minute
+const (
+	lowMarksTTL     = 5 * time.Minute
+	lowMarksMaxKeys = 10000
+)
 
-func (s *TokenWalletService) lowBalanceRatio(ctx context.Context, tx *sql.Tx) float64 {
-	lowRatio.Lock()
-	defer lowRatio.Unlock()
-	if !lowRatio.at.IsZero() && time.Since(lowRatio.at) < lowRatioTTL {
-		return lowRatio.v
+// InvalidateLowMarks drops the cached marks of one tenant, or of every tenant when tenantID is nil
+// (a platform default changed). Other replicas pick a change up within lowMarksTTL.
+func InvalidateLowMarks(tenantID *uuid.UUID) {
+	lowMarksCache.Lock()
+	defer lowMarksCache.Unlock()
+	if tenantID == nil {
+		lowMarksCache.m = map[uuid.UUID]cachedLowMarks{}
+		return
 	}
-	v := balancealert.DefaultLowRatio
-	var raw string
-	err := tx.QueryRowContext(ctx, `SELECT config_value FROM service_configs WHERE config_key = $1 AND tenant_id IS NULL LIMIT 1`,
-		ConfigLowBalanceThreshold).Scan(&raw)
-	if err == nil {
-		if f, perr := strconv.ParseFloat(strings.TrimSpace(raw), 64); perr == nil && f > 0 && f < 1 {
-			v = f
+	delete(lowMarksCache.m, *tenantID)
+}
+
+// lowMarksFor resolves the tenant's marks: the tenant's own rows override the platform rows,
+// which override the built-in defaults. One indexed query, cached per tenant.
+func (s *TokenWalletService) lowMarksFor(ctx context.Context, tx *sql.Tx, tenantID uuid.UUID) LowMarks {
+	now := time.Now()
+	lowMarksCache.Lock()
+	if c, ok := lowMarksCache.m[tenantID]; ok && now.Sub(c.at) < lowMarksTTL {
+		lowMarksCache.Unlock()
+		return c.v
+	}
+	lowMarksCache.Unlock()
+
+	marks := LowMarks{Ratio: balancealert.DefaultLowRatio}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT config_key, config_value, tenant_id IS NOT NULL FROM service_configs
+		WHERE config_key IN ($1, $2) AND (tenant_id IS NULL OR tenant_id = $3)
+		ORDER BY (tenant_id IS NOT NULL)`, ConfigLowBalanceThreshold, ConfigLowBalanceUnits, tenantID)
+	if err != nil {
+		return marks // the defaults; an alert line must never fail a spend
+	}
+	for rows.Next() {
+		var key, raw string
+		var own bool
+		if rows.Scan(&key, &raw, &own) != nil {
+			continue
+		}
+		switch key {
+		case ConfigLowBalanceThreshold:
+			if f, ok := ParseLowRatio(raw); ok {
+				marks.Ratio = f
+			}
+		case ConfigLowBalanceUnits:
+			if n, ok := ParseLowUnits(raw); ok {
+				marks.Units, marks.UnitsSet = n, true
+			}
 		}
 	}
-	lowRatio.v, lowRatio.at = v, time.Now()
-	return v
+	_ = rows.Close()
+
+	lowMarksCache.Lock()
+	if len(lowMarksCache.m) >= lowMarksMaxKeys {
+		for k, c := range lowMarksCache.m {
+			if now.Sub(c.at) >= lowMarksTTL {
+				delete(lowMarksCache.m, k)
+			}
+		}
+		if len(lowMarksCache.m) >= lowMarksMaxKeys {
+			lowMarksCache.m = map[uuid.UUID]cachedLowMarks{}
+		}
+	}
+	lowMarksCache.m[tenantID] = cachedLowMarks{v: marks, at: now}
+	lowMarksCache.Unlock()
+	return marks
 }
 
 // periodTotal is the allowance plus the bundle recorded when the allowance was last reset
@@ -125,13 +212,17 @@ func periodTotal(ctx context.Context, tx *sql.Tx, quota *walletRow) (int64, erro
 // or the alert was already raised this period.
 func (s *TokenWalletService) balanceAlertFor(ctx context.Context, tx *sql.Tx, req ConsumeRequest, bundle, quota *walletRow, before, after int64) (string, error) {
 	spec := req.Service
+	marks := s.lowMarksFor(ctx, tx, req.TenantID)
 	mark := float64(bundle.lowThreshold)
+	if marks.UnitsSet {
+		mark = float64(marks.Units)
+	}
 	total, err := periodTotal(ctx, tx, quota)
 	if err != nil {
 		return "", err
 	}
 	if total > 0 {
-		mark = balancealert.LowMark(float64(total), s.lowBalanceRatio(ctx, tx))
+		mark = balancealert.LowMark(float64(total), marks.Ratio)
 	}
 	level, crossed := balancealert.Crossed(float64(before), float64(after), mark)
 	if !crossed {

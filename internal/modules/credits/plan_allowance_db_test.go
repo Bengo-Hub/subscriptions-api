@@ -79,6 +79,11 @@ func TestCheckReportsSpendableBalances(t *testing.T) {
 // A paid trial gets no included allowance; the first payment (ACTIVE) gets the month's full grant
 // even within the same month.
 func TestTrialGetsNoIncludedAllowanceUntilActive(t *testing.T) {
+	// The one-time trial starter grant (CREDITS_TRIAL_STARTER, 7e21948) is a separate rule; switch
+	// it off here so this test checks only that the plan allowance waits for the first payment.
+	starter := TrialStarterCredits
+	TrialStarterCredits = 0
+	t.Cleanup(func() { TrialStarterCredits = starter })
 	f := newFixture(t, map[string]any{"ai_credits_monthly": 50})
 	ctx := context.Background()
 	if _, err := f.orm.TenantSubscription.UpdateOneID(f.subID).SetStatus("TRIAL").Save(ctx); err != nil {

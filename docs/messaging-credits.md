@@ -151,6 +151,12 @@ Reasons a spend is refused: `no_subscription`, `service_not_activated`, `insuffi
 * Recurring plans: none are on sale. The invoice renewal line and the renewal grant skip retired tiers, so a WhatsApp
   tier bought before 2026-11-12 simply ends with its paid period.
 * Platform owner grants are adjustments with a reason, never top-ups, so revenue reports stay clean.
+* Split purchase (2026-12-03): `POST /api/v1/credits/purchase-mix` with `lines` of `{service, units}` buys
+  several kinds of one group (the four WhatsApp kinds) in one payment. Each line is 10 to 100,000 credits at
+  that kind's `UnitPriceKES`; the server prices it, never the client. The intent carries `purchase_kind=mix`
+  and the lines, and fulfilment grants each line once (`intent:<id>:<service>`). I added it because a single
+  bundle on one WhatsApp kind left Hadia's sign-in codes at zero while another kind sat unused; the buy screen
+  in notifications-ui now proposes a split across the kinds the tenant actually sends.
 
 ## Auto top-up
 
@@ -196,7 +202,8 @@ can be dropped in a later release once the totals have been checked.
 Every metered service in `billing/credit_services.go` (AI credits, eTIMS API tokens, SMS, WhatsApp, and any service added later) raises the same alert, `billing.balance.low`, from the one spend path, `TokenWalletService.Consume`. notifications-api turns it into an email and a WhatsApp message with a Buy credits button for the tenant's admin.
 
 - **When.** A spend that takes the remaining units to or below the low mark, or to zero. Remaining is the allowance plus the bundle for a service with a monthly allowance, or the bundle alone for a prepaid-only service.
-- **Low mark.** `billing.low_balance_threshold` (ServiceConfig, default `0.20`) of the period's total. The total is the allowance plus the bundle, recorded on the allowance reset row (`period_total`). A service without an allowance uses its bundle wallet's `low_balance_threshold`.
+- **Low mark.** `billing.low_balance_threshold` (ServiceConfig, default `0.20`) of the period's total. The total is the allowance plus the bundle, recorded on the allowance reset row (`period_total`). A service without an allowance (bought bundles, such as WhatsApp) uses `billing.low_balance_units` (default 50), else its bundle wallet's `low_balance_threshold`.
+- **Platform default, tenant override (2026-12-03).** Both keys have a platform row (`tenant_id` NULL) that every tenant inherits and an optional tenant row that overrides it; nothing is copied to a tenant until it customises. The platform owner sets the default with `PUT /api/v1/admin/credits/settings` (`low_balance_ratio`, `low_balance_units`); a tenant sets its own with `PUT /api/v1/credits/alert-settings` or goes back to the default with `inherit=true`. The ledger resolves the marks in one indexed query per tenant, cached five minutes and dropped on change (`billing.lowMarksFor`).
 - **Once.** One alert per tenant, service, level (`low` or `empty`) and month. A top-up re-arms it. The claim is a `balance_alert` marker on the spend's ledger rows and the event is written to the outbox in the same transaction, so a rolled-back spend raises nothing.
 - **Shared logic.** The crossing check, the event shape and the dedupe key come from shared-events `balancealert` (v0.11.0), which marketflow-ai also uses for the platform owner's provider balances. The `subscription` stream binds `billing.>`.
 - **Adding a service.** Register it in `credit_services.go` with a `Label` and a `Unit`; nothing else is needed for alerts.

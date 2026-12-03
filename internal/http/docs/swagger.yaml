@@ -58,6 +58,11 @@ definitions:
     properties:
       default_overage_cap_kes:
         type: number
+      low_balance:
+        allOf:
+        - $ref: '#/definitions/credits.AlertLine'
+        description: LowBalance is the platform default alert line every tenant inherits
+          (alert_settings.go).
       max_overage_cap_kes:
         type: number
       overage_cap_kes:
@@ -125,6 +130,39 @@ definitions:
       unlimited:
         type: boolean
     type: object
+  credits.AlertLine:
+    properties:
+      low_balance_ratio:
+        type: number
+      low_balance_units:
+        type: integer
+    type: object
+  credits.AlertSettings:
+    properties:
+      effective:
+        allOf:
+        - $ref: '#/definitions/credits.AlertLine'
+        description: Effective is what the tenant's alerts use now.
+      platform:
+        allOf:
+        - $ref: '#/definitions/credits.AlertLine'
+        description: Platform is the default the tenant inherits.
+      ratio_custom:
+        description: RatioCustom and UnitsCustom are true when the tenant has its
+          own value.
+        type: boolean
+      units_custom:
+        type: boolean
+    type: object
+  credits.AlertSettingsInput:
+    properties:
+      inherit:
+        type: boolean
+      low_balance_ratio:
+        type: number
+      low_balance_units:
+        type: integer
+    type: object
   credits.AutoTopup:
     properties:
       bundle_code:
@@ -164,6 +202,13 @@ definitions:
       whatsapp_used:
         description: WhatsAppUsed is how many messages the tenant already used in
           that month.
+        type: integer
+    type: object
+  credits.MixLine:
+    properties:
+      service:
+        type: string
+      units:
         type: integer
     type: object
   credits.WhatsAppUsage:
@@ -236,6 +281,10 @@ definitions:
     type: object
   handlers.creditAdminSettingsRequest:
     properties:
+      low_balance_ratio:
+        type: number
+      low_balance_units:
+        type: integer
       overage_cap_kes:
         type: number
     type: object
@@ -263,6 +312,15 @@ definitions:
         items:
           $ref: '#/definitions/credits.LegacyWallet'
         type: array
+    type: object
+  handlers.creditMixPurchaseRequest:
+    properties:
+      lines:
+        items:
+          $ref: '#/definitions/credits.MixLine'
+        type: array
+      return_url:
+        type: string
     type: object
   handlers.creditPurchaseRequest:
     properties:
@@ -598,6 +656,45 @@ definitions:
       useSumBasedPricing:
         type: boolean
     type: object
+  subscriptions.AddOnInfo:
+    properties:
+      activated_at:
+        type: string
+      billed:
+        type: boolean
+      billing_cycle:
+        type: string
+      cancel_at_period_end:
+        type: boolean
+      covered_share:
+        type: number
+      currency:
+        type: string
+      current_period_end:
+        type: string
+      full_price:
+        type: number
+      plan_code:
+        type: string
+      plan_name:
+        type: string
+      price:
+        description: |-
+          Price is what the add-on adds to each bill of the main billing cycle (0 when it is not
+          billed); FullPrice is its list price for the same cycle and CoveredShare the share the tenant
+          already had before it.
+        type: number
+      product_code:
+        type: string
+      scheduled_plan_code:
+        type: string
+      service_tag:
+        type: string
+      status:
+        type: string
+      trial_ends_at:
+        type: string
+    type: object
   subscriptions.EntitlementCheck:
     properties:
       entitled:
@@ -674,6 +771,13 @@ definitions:
           below, which only looks at a plan's single primary service_tag and is wrong for a bundle.
         items:
           type: string
+        type: array
+      add_ons:
+        description: |-
+          AddOns are the other services' plans on top of the main plan (addons.go): co-terminous with
+          it, billed with it, each at the share the tenant did not already have.
+        items:
+          $ref: '#/definitions/subscriptions.AddOnInfo'
         type: array
       allow_overage:
         description: |-
@@ -973,7 +1077,9 @@ paths:
       description: overage_cap_kes is the most unpaid overage in KES a tenant can
         run up before SMS and WhatsApp sends pause. 0 means no cap, the maximum is
         1,000,000, two decimal places at most. Takes effect immediately on the serving
-        replica and within one minute on the others.
+        replica and within one minute on the others. low_balance_ratio (0.01 to 0.9)
+        and low_balance_units (0 to 1,000,000) are the platform default low-balance
+        alert lines every tenant inherits. Send any one or more fields.
       parameters:
       - description: Settings
         in: body
@@ -2460,6 +2566,57 @@ paths:
       summary: Bundle wallet history
       tags:
       - Credits
+  /credits/alert-settings:
+    get:
+      description: low_balance_units is the credits left on a bought bundle (WhatsApp,
+        SMS) when the running-low email and WhatsApp go; low_balance_ratio is the
+        share of a recurring allowance (AI credits). ratio_custom and units_custom
+        say whether the tenant set its own.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/credits.AlertSettings'
+      security:
+      - BearerAuth: []
+      summary: The tenant's low-balance alert lines and the platform default they
+        inherit
+      tags:
+      - Credits
+    put:
+      consumes:
+      - application/json
+      description: Send low_balance_units (0 to 1,000,000; 0 means only when empty)
+        and/or low_balance_ratio (0.01 to 0.9), or inherit=true to drop the tenant's
+        own values.
+      parameters:
+      - description: Alert lines
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/credits.AlertSettingsInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/credits.AlertSettings'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Set the tenant's own low-balance alert lines, or go back to the platform
+        default
+      tags:
+      - Credits
   /credits/catalog:
     get:
       description: Bundle sizes and the per-message price of each service. WhatsApp
@@ -2474,6 +2631,40 @@ paths:
             additionalProperties: true
             type: object
       summary: Price list for SMS, WhatsApp and AI credits
+      tags:
+      - Credits
+  /credits/purchase-mix:
+    post:
+      consumes:
+      - application/json
+      description: Each line is a service and its credits (10 to 100,000), priced
+        at that service's unit price; every line must belong to the same group. One
+        Treasury intent; each line is granted when the payment succeeds.
+      parameters:
+      - description: Split purchase
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.creditMixPurchaseRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Buy credits for several kinds of one group (the WhatsApp kinds) in
+        one payment
       tags:
       - Credits
   /credits/referrals:
@@ -3098,6 +3289,42 @@ paths:
       security:
       - BearerAuth: []
       summary: Create subscription
+      tags:
+      - Subscriptions
+  /subscription/add-ons/{product_code}:
+    delete:
+      description: |-
+        Marks a self-service add-on to end at the main subscription's renewal: the renewal
+        invoice leaves it out and it switches off when that renewal is paid. Asking for the
+        same plan again before then keeps it.
+      parameters:
+      - description: Product code of the add-on (e.g. marketflow)
+        in: path
+        name: product_code
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/subscriptions.SubscriptionResult'
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Remove an add-on at the end of the period
       tags:
       - Subscriptions
   /subscription/billing-cycle:

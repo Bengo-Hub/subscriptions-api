@@ -231,6 +231,40 @@ func (h *CreditsHandler) Purchase(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, intent)
 }
 
+type creditMixPurchaseRequest struct {
+	Lines     []credits.MixLine `json:"lines"`
+	ReturnURL string            `json:"return_url"`
+}
+
+// PurchaseMix godoc
+// @Summary Buy credits for several kinds of one group (the WhatsApp kinds) in one payment
+// @Description Each line is a service and its credits (10 to 100,000), priced at that service's unit price; every line must belong to the same group. One Treasury intent; each line is granted when the payment succeeds.
+// @Tags Credits
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body creditMixPurchaseRequest true "Split purchase"
+// @Success 200 {object} map[string]any
+// @Failure 400 {object} map[string]string
+// @Router /credits/purchase-mix [post]
+func (h *CreditsHandler) PurchaseMix(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	var req creditMixPurchaseRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	intent, err := h.svc.InitiateMixPurchase(r.Context(), tenantID, req.Lines, req.ReturnURL)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, intent)
+}
+
 type creditS2SPurchaseRequest struct {
 	TenantID  string `json:"tenant_id"`
 	Code      string `json:"code"`
@@ -503,6 +537,62 @@ func (h *CreditsHandler) SetAutoTopup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, a)
 }
 
+// GetAlertSettings godoc
+// @Summary The tenant's low-balance alert lines and the platform default they inherit
+// @Description low_balance_units is the credits left on a bought bundle (WhatsApp, SMS) when the running-low email and WhatsApp go; low_balance_ratio is the share of a recurring allowance (AI credits). ratio_custom and units_custom say whether the tenant set its own.
+// @Tags Credits
+// @Produce json
+// @Security BearerAuth
+// @Success 200 {object} credits.AlertSettings
+// @Router /credits/alert-settings [get]
+func (h *CreditsHandler) GetAlertSettings(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	out, err := h.svc.TenantAlertSettings(r.Context(), tenantID)
+	if err != nil {
+		h.log.Error("alert settings read failed", zap.Error(err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "alert settings could not be loaded"})
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// SetAlertSettings godoc
+// @Summary Set the tenant's own low-balance alert lines, or go back to the platform default
+// @Description Send low_balance_units (0 to 1,000,000; 0 means only when empty) and/or low_balance_ratio (0.01 to 0.9), or inherit=true to drop the tenant's own values.
+// @Tags Credits
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body credits.AlertSettingsInput true "Alert lines"
+// @Success 200 {object} credits.AlertSettings
+// @Failure 400 {object} map[string]string
+// @Router /credits/alert-settings [put]
+func (h *CreditsHandler) SetAlertSettings(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	var req credits.AlertSettingsInput
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	out, err := h.svc.SetTenantAlertSettings(r.Context(), tenantID, req)
+	if errors.Is(err, credits.ErrAlertSettings) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err != nil {
+		h.log.Error("alert settings update failed", zap.Error(err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "alert settings could not be saved"})
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
 func (h *CreditsHandler) autoTopupError(w http.ResponseWriter, err error) {
 	if errors.Is(err, credits.ErrAutoTopup) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -584,12 +674,14 @@ func (h *CreditsHandler) AdminGetSettings(w http.ResponseWriter, r *http.Request
 }
 
 type creditAdminSettingsRequest struct {
-	OverageCapKES *float64 `json:"overage_cap_kes"`
+	OverageCapKES   *float64 `json:"overage_cap_kes"`
+	LowBalanceRatio *float64 `json:"low_balance_ratio"`
+	LowBalanceUnits *int64   `json:"low_balance_units"`
 }
 
 // AdminPutSettings godoc
 // @Summary Change platform messaging settings (platform owner)
-// @Description overage_cap_kes is the most unpaid overage in KES a tenant can run up before SMS and WhatsApp sends pause. 0 means no cap, the maximum is 1,000,000, two decimal places at most. Takes effect immediately on the serving replica and within one minute on the others.
+// @Description overage_cap_kes is the most unpaid overage in KES a tenant can run up before SMS and WhatsApp sends pause. 0 means no cap, the maximum is 1,000,000, two decimal places at most. Takes effect immediately on the serving replica and within one minute on the others. low_balance_ratio (0.01 to 0.9) and low_balance_units (0 to 1,000,000) are the platform default low-balance alert lines every tenant inherits. Send any one or more fields.
 // @Tags Credits
 // @Accept json
 // @Produce json
@@ -601,15 +693,37 @@ type creditAdminSettingsRequest struct {
 // @Router /admin/credits/settings [put]
 func (h *CreditsHandler) AdminPutSettings(w http.ResponseWriter, r *http.Request) {
 	var req creditAdminSettingsRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.OverageCapKES == nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "overage_cap_kes is required"})
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil ||
+		(req.OverageCapKES == nil && req.LowBalanceRatio == nil && req.LowBalanceUnits == nil) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "send overage_cap_kes, low_balance_ratio or low_balance_units"})
 		return
 	}
-	if err := credits.ValidateOverageCap(*req.OverageCapKES); err != nil {
+	if req.OverageCapKES != nil {
+		if err := credits.ValidateOverageCap(*req.OverageCapKES); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+	}
+	if err := credits.ValidateAlertLine(req.LowBalanceRatio, req.LowBalanceUnits); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	out, err := h.svc.SetOverageCap(r.Context(), *req.OverageCapKES)
+	if req.LowBalanceRatio != nil || req.LowBalanceUnits != nil {
+		if err := h.svc.SetPlatformAlertLine(r.Context(), req.LowBalanceRatio, req.LowBalanceUnits); err != nil {
+			h.log.Error("credits admin alert line update failed", zap.Error(err))
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save settings"})
+			return
+		}
+	}
+	var (
+		out credits.AdminSettings
+		err error
+	)
+	if req.OverageCapKES != nil {
+		out, err = h.svc.SetOverageCap(r.Context(), *req.OverageCapKES)
+	} else {
+		out, err = h.svc.Settings(r.Context())
+	}
 	if err != nil {
 		h.log.Error("credits admin settings update failed", zap.Error(err))
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save settings"})

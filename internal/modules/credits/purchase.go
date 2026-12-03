@@ -203,8 +203,11 @@ func (s *Service) FulfilIntent(ctx context.Context, tenantID, intentID uuid.UUID
 	if err != nil {
 		return err
 	}
-	service, _ := paid.Metadata["credit_service"].(string)
 	kind, _ := paid.Metadata["purchase_kind"].(string)
+	if PurchaseKind(kind) == KindMix {
+		return s.fulfilMix(ctx, tenantID, intentID, paid.Amount, paid.Metadata)
+	}
+	service, _ := paid.Metadata["credit_service"].(string)
 	code, _ := paid.Metadata["purchase_code"].(string)
 	offer, err := ResolveOffer(service, PurchaseKind(kind), code)
 	if err != nil {

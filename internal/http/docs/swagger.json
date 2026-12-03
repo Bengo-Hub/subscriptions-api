@@ -85,7 +85,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "overage_cap_kes is the most unpaid overage in KES a tenant can run up before SMS and WhatsApp sends pause. 0 means no cap, the maximum is 1,000,000, two decimal places at most. Takes effect immediately on the serving replica and within one minute on the others.",
+                "description": "overage_cap_kes is the most unpaid overage in KES a tenant can run up before SMS and WhatsApp sends pause. 0 means no cap, the maximum is 1,000,000, two decimal places at most. Takes effect immediately on the serving replica and within one minute on the others. low_balance_ratio (0.01 to 0.9) and low_balance_units (0 to 1,000,000) are the platform default low-balance alert lines every tenant inherits. Send any one or more fields.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2116,6 +2116,77 @@
                 }
             }
         },
+        "/credits/alert-settings": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "low_balance_units is the credits left on a bought bundle (WhatsApp, SMS) when the running-low email and WhatsApp go; low_balance_ratio is the share of a recurring allowance (AI credits). ratio_custom and units_custom say whether the tenant set its own.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Credits"
+                ],
+                "summary": "The tenant's low-balance alert lines and the platform default they inherit",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/credits.AlertSettings"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Send low_balance_units (0 to 1,000,000; 0 means only when empty) and/or low_balance_ratio (0.01 to 0.9), or inherit=true to drop the tenant's own values.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Credits"
+                ],
+                "summary": "Set the tenant's own low-balance alert lines, or go back to the platform default",
+                "parameters": [
+                    {
+                        "description": "Alert lines",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/credits.AlertSettingsInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/credits.AlertSettings"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/credits/catalog": {
             "get": {
                 "description": "Bundle sizes and the per-message price of each service. WhatsApp is four category services, each with a plain name and explanation. Public, no tenant state.",
@@ -2132,6 +2203,55 @@
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/credits/purchase-mix": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Each line is a service and its credits (10 to 100,000), priced at that service's unit price; every line must belong to the same group. One Treasury intent; each line is granted when the payment succeeds.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Credits"
+                ],
+                "summary": "Buy credits for several kinds of one group (the WhatsApp kinds) in one payment",
+                "parameters": [
+                    {
+                        "description": "Split purchase",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.creditMixPurchaseRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
                         }
                     }
                 }
@@ -3269,6 +3389,58 @@
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/subscription/add-ons/{product_code}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Marks a self-service add-on to end at the main subscription's renewal: the renewal\ninvoice leaves it out and it switches off when that renewal is paid. Asking for the\nsame plan again before then keeps it.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Subscriptions"
+                ],
+                "summary": "Remove an add-on at the end of the period",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Product code of the add-on (e.g. marketflow)",
+                        "name": "product_code",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/subscriptions.SubscriptionResult"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -4756,6 +4928,14 @@
                 "default_overage_cap_kes": {
                     "type": "number"
                 },
+                "low_balance": {
+                    "description": "LowBalance is the platform default alert line every tenant inherits (alert_settings.go).",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/credits.AlertLine"
+                        }
+                    ]
+                },
                 "max_overage_cap_kes": {
                     "type": "number"
                 },
@@ -4858,6 +5038,59 @@
                 }
             }
         },
+        "credits.AlertLine": {
+            "type": "object",
+            "properties": {
+                "low_balance_ratio": {
+                    "type": "number"
+                },
+                "low_balance_units": {
+                    "type": "integer"
+                }
+            }
+        },
+        "credits.AlertSettings": {
+            "type": "object",
+            "properties": {
+                "effective": {
+                    "description": "Effective is what the tenant's alerts use now.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/credits.AlertLine"
+                        }
+                    ]
+                },
+                "platform": {
+                    "description": "Platform is the default the tenant inherits.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/credits.AlertLine"
+                        }
+                    ]
+                },
+                "ratio_custom": {
+                    "description": "RatioCustom and UnitsCustom are true when the tenant has its own value.",
+                    "type": "boolean"
+                },
+                "units_custom": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "credits.AlertSettingsInput": {
+            "type": "object",
+            "properties": {
+                "inherit": {
+                    "type": "boolean"
+                },
+                "low_balance_ratio": {
+                    "type": "number"
+                },
+                "low_balance_units": {
+                    "type": "integer"
+                }
+            }
+        },
         "credits.AutoTopup": {
             "type": "object",
             "properties": {
@@ -4910,6 +5143,17 @@
                 },
                 "whatsapp_used": {
                     "description": "WhatsAppUsed is how many messages the tenant already used in that month.",
+                    "type": "integer"
+                }
+            }
+        },
+        "credits.MixLine": {
+            "type": "object",
+            "properties": {
+                "service": {
+                    "type": "string"
+                },
+                "units": {
                     "type": "integer"
                 }
             }
@@ -5014,6 +5258,12 @@
         "handlers.creditAdminSettingsRequest": {
             "type": "object",
             "properties": {
+                "low_balance_ratio": {
+                    "type": "number"
+                },
+                "low_balance_units": {
+                    "type": "integer"
+                },
                 "overage_cap_kes": {
                     "type": "number"
                 }
@@ -5055,6 +5305,20 @@
                     "items": {
                         "$ref": "#/definitions/credits.LegacyWallet"
                     }
+                }
+            }
+        },
+        "handlers.creditMixPurchaseRequest": {
+            "type": "object",
+            "properties": {
+                "lines": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/credits.MixLine"
+                    }
+                },
+                "return_url": {
+                    "type": "string"
                 }
             }
         },
@@ -5554,6 +5818,60 @@
                 }
             }
         },
+        "subscriptions.AddOnInfo": {
+            "type": "object",
+            "properties": {
+                "activated_at": {
+                    "type": "string"
+                },
+                "billed": {
+                    "type": "boolean"
+                },
+                "billing_cycle": {
+                    "type": "string"
+                },
+                "cancel_at_period_end": {
+                    "type": "boolean"
+                },
+                "covered_share": {
+                    "type": "number"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "current_period_end": {
+                    "type": "string"
+                },
+                "full_price": {
+                    "type": "number"
+                },
+                "plan_code": {
+                    "type": "string"
+                },
+                "plan_name": {
+                    "type": "string"
+                },
+                "price": {
+                    "description": "Price is what the add-on adds to each bill of the main billing cycle (0 when it is not\nbilled); FullPrice is its list price for the same cycle and CoveredShare the share the tenant\nalready had before it.",
+                    "type": "number"
+                },
+                "product_code": {
+                    "type": "string"
+                },
+                "scheduled_plan_code": {
+                    "type": "string"
+                },
+                "service_tag": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
+                },
+                "trial_ends_at": {
+                    "type": "string"
+                }
+            }
+        },
         "subscriptions.EntitlementCheck": {
             "type": "object",
             "properties": {
@@ -5642,6 +5960,13 @@
                     "type": "array",
                     "items": {
                         "type": "string"
+                    }
+                },
+                "add_ons": {
+                    "description": "AddOns are the other services' plans on top of the main plan (addons.go): co-terminous with\nit, billed with it, each at the share the tenant did not already have.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/subscriptions.AddOnInfo"
                     }
                 },
                 "allow_overage": {

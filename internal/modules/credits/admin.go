@@ -385,6 +385,8 @@ type AdminSettings struct {
 	DefaultOverageCapKES float64    `json:"default_overage_cap_kes"`
 	MaxOverageCapKES     float64    `json:"max_overage_cap_kes"`
 	UpdatedAt            *time.Time `json:"updated_at,omitempty"`
+	// LowBalance is the platform default alert line every tenant inherits (alert_settings.go).
+	LowBalance AlertLine `json:"low_balance"`
 }
 
 // ValidateOverageCap accepts zero (no cap) up to MaxOverageCapKES and rejects NaN, infinity,
@@ -408,6 +410,11 @@ func ValidateOverageCap(v float64) error {
 // Settings returns the current platform messaging settings.
 func (s *Service) Settings(ctx context.Context) (AdminSettings, error) {
 	out := AdminSettings{OverageCapKES: s.overageCap(ctx), DefaultOverageCapKES: DefaultOverageCapKES, MaxOverageCapKES: MaxOverageCapKES}
+	line, err := s.platformAlertLine(ctx)
+	if err != nil {
+		return AdminSettings{}, err
+	}
+	out.LowBalance = line
 	cfg, err := s.orm.ServiceConfig.Query().
 		Where(serviceconfig.ConfigKeyEQ(OverageCapConfigKey), serviceconfig.TenantIDIsNil()).Only(ctx)
 	switch {
