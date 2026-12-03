@@ -334,6 +334,7 @@ func New(ctx context.Context) (*App, error) {
 	tokenWalletHandler := handlers.NewTokenWalletHandler(log, ormClient, sqlDB, subscriptionSvc)
 
 	// One credits engine for SMS, WhatsApp and AI credits: entitlement, bundles, tiers, overage.
+	credits.TrialStarterCredits = int64(cfg.App.TrialStarterCredits)
 	creditsSvc := credits.New(log, ormClient, billing.NewTokenWalletService(log, ormClient, sqlDB), subscriptionSvc).
 		// VAT on credit purchases only when the platform charges it (treasury tax profile).
 		WithVAT(invoiceSvc.PlatformVATRate)

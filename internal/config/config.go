@@ -37,6 +37,9 @@ type AppConfig struct {
 	Name    string `envconfig:"APP_NAME" default:"subscription-service"`
 	Env     string `envconfig:"APP_ENV" default:"development"`
 	Version string `envconfig:"APP_VERSION" default:"0.1.0"`
+	// TrialStarterCredits is the one-time AI credit grant a trial gets, so a new business can run
+	// its setup research and a first draft before paying (owner, 2026-12-03); 0 turns it off.
+	TrialStarterCredits int `envconfig:"CREDITS_TRIAL_STARTER" default:"20"`
 }
 
 type ServicesConfig struct {

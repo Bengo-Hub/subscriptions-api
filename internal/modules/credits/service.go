@@ -254,10 +254,20 @@ func planLimit(sub *ent.TenantSubscription, key string) int64 {
 // 2026-11-14). Bought bundles are spendable during a trial as before.
 func allowanceLimit(sub *ent.TenantSubscription, key string) int64 {
 	if sub.Status == tenantsubscription.StatusTRIAL {
+		// A trial gets the small starter grant of AI credits only (owner, 2026-12-03), never the
+		// plan's monthly allowance, which starts with the first payment. The renewal keys it
+		// ":trial", so it is granted once for the trial period.
+		if key == "ai_credits_monthly" && TrialStarterCredits > 0 {
+			return TrialStarterCredits
+		}
 		return 0
 	}
 	return planLimit(sub, key)
 }
+
+// TrialStarterCredits is the trial's one-time AI credit grant, set at startup from
+// CREDITS_TRIAL_STARTER (default 20; 0 turns it off).
+var TrialStarterCredits int64 = 20
 
 // limitOf reads a numeric tier limit from a plan (0 when the plan or the key is missing).
 func limitOf(plan *ent.SubscriptionPlan, key string) int64 {
