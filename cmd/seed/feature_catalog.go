@@ -440,6 +440,17 @@ var featureCatalog = mergeSharedCodes(func() []catalogEntry {
 			described("How much space your kept files may take, in megabytes."),
 		lim("uploads_daily", marketflow, "Limits", "Uploads a Day", "/ day").
 			described("How many files you can add to your library each day."),
+		// Studio tools by tier (owner, 2026-12-03; marketflow-api creative studio gates).
+		feat("marketflow_ad_remix", marketflow, "AI Studio", "Remix an Ad").
+			described("Make your own version of an ad you liked: the Studio keeps the idea and uses your brand, product and words. How many a month is ad_remix_monthly."),
+		lim("ad_remix_monthly", marketflow, "Limits", "Ad Remixes", "/ month").
+			described("How many ads you can remix each month. -1 is unlimited."),
+		feat("marketflow_ad_tactics", marketflow, "AI Studio", "Ad Tactics").
+			described("Pick a proven ad tactic (problem and fix, before and after, a customer's story and more) for a video or poster."),
+		feat("marketflow_teaser_series", marketflow, "AI Studio", "Teaser Series").
+			described("Plan a short series of teaser posts that build up to a launch or offer, each one ready to make in the Studio."),
+		feat("marketflow_ai_pictures", marketflow, "AI Studio", "Make Pictures with AI").
+			described("Make new pictures of your product or service with AI for your posts and posters."),
 
 		// ─── TruLoad (Weighbridge) ────────────────────────────────────────────
 		feat("commercial_weighing", truload, "Weighbridge", "Commercial Weighing"),

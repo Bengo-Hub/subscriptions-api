@@ -85,7 +85,8 @@ func marketflowPlanFeatures(tier int) []string {
 	case tier <= 1:
 		// Free tier (owner, 2026-11-11): the public page, contacts, leads and short links only;
 		// campaigns, funnels, the AI chat agent and the rest start at Lite.
-		return unionFeatures([]string{"contact_management", "lead_management", "shortlinks", "profile_pages"}, marketflowAIFeatures(tier))
+		return unionFeatures(unionFeatures([]string{"contact_management", "lead_management", "shortlinks", "profile_pages"}, marketflowAIFeatures(tier)),
+			marketflowStudioFeatures(tier))
 	case tier == 2:
 		crm = unionFeatures(psCRMBlock(1), []string{
 			"landing_pages", "funnel_builder", "ai_chat_agent", "whatsapp_integration",
@@ -110,7 +111,34 @@ func marketflowPlanFeatures(tier int) []string {
 	if tier >= 4 {
 		f = unionFeatures(f, []string{"autopilot_auto_publish"})
 	}
+	f = unionFeatures(f, marketflowStudioFeatures(tier))
 	return unionFeatures(f, marketflowAdsFeatures(tier))
+}
+
+// marketflowStudioFeatures are the Studio tools by tier (owner, 2026-12-03): remixing an ad on
+// every tier (how many a month is ad_remix_monthly), ad tactics and AI pictures from Lite, the
+// teaser series from Growth. AI help in the Studio keeps sharing chat_turns_daily.
+func marketflowStudioFeatures(tier int) []string {
+	f := []string{"marketflow_ad_remix"}
+	if tier >= 2 {
+		f = append(f, "marketflow_ad_tactics", "marketflow_ai_pictures")
+	}
+	if tier >= 3 {
+		f = append(f, "marketflow_teaser_series")
+	}
+	return f
+}
+
+// marketflowAdRemixMonthly is ad_remix_monthly per tier (owner, 2026-12-03): Starter 3, Lite 20,
+// Growth 60, Pro and Business unlimited (-1).
+var marketflowAdRemixMonthly = map[int]int{1: 3, 2: 20, 3: 60, 4: -1, 5: -1}
+
+// marketflowAdRemixLimit is ad_remix_monthly for a tier (tiers past Business are unlimited).
+func marketflowAdRemixLimit(tier int) int {
+	if n, ok := marketflowAdRemixMonthly[tier]; ok {
+		return n
+	}
+	return -1
 }
 
 // marketflowAdsFeatures is the ladder of ad optimisations (owner, 2026-12-01; marketflow-api
@@ -189,6 +217,7 @@ func marketflowPlanLimits(tier int) map[string]any {
 	for k, v := range marketflowLibraryLimits(tier) {
 		limits[k] = v
 	}
+	limits["ad_remix_monthly"] = marketflowAdRemixLimit(tier)
 	return limits
 }
 

@@ -197,7 +197,9 @@ func psAutopilotFeatures(tier int) []string {
 			f = append(f, code)
 		}
 	}
-	// The ad optimisations of the matching MarketFlow tier come along (owner, 2026-12-01).
+	// The ad optimisations of the matching MarketFlow tier come along (owner, 2026-12-01), and so
+	// do its Studio tools (owner, 2026-12-03).
+	f = append(f, marketflowStudioFeatures(mf)...)
 	return append(f, marketflowAdsFeatures(mf)...)
 }
 
@@ -211,6 +213,7 @@ func psAutopilotLimits(tier int) map[string]any {
 	if n, ok := marketflowAutopilotAgents[mf]; ok {
 		out["max_autopilot_agents"] = n
 	}
+	out["ad_remix_monthly"] = marketflowAdRemixLimit(mf)
 	return out
 }
 
