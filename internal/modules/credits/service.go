@@ -147,6 +147,9 @@ type Decision struct {
 	Allowed bool   `json:"allowed"`
 	Exempt  bool   `json:"exempt,omitempty"`
 	Reason  string `json:"reason,omitempty"`
+	// Trial is true while the tenant is on a trial: its included credits are the starter grant only,
+	// which callers keep off paid providers (owner, 2026-12-03: media needs bought credits).
+	Trial bool `json:"trial,omitempty"`
 	billing.ConsumeResult
 }
 
@@ -323,6 +326,7 @@ func (s *Service) Check(ctx context.Context, tenantID uuid.UUID, service string,
 	decide := func(allowed bool, reason string) Decision {
 		d := Decision{Allowed: allowed, Reason: reason}
 		d.BundleBalance, d.QuotaBalance = bundleBal, quotaBal
+		d.Trial = cov.Sub != nil && cov.Sub.Status == tenantsubscription.StatusTRIAL
 		return d
 	}
 	if cov.Unlimited && cov.QuotaLive {
