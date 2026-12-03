@@ -356,6 +356,10 @@ var featureCatalog = mergeSharedCodes(func() []catalogEntry {
 		feat("landing_pages", marketflow, "Marketing", "Landing Pages"),
 		feat("email_sequences", marketflow, "Marketing", "Email Drip Sequences"),
 		feat("funnel_builder", marketflow, "Marketing", "Marketing Funnel Builder"),
+		// Public share links (link-only access, expiring) and Word export for contracts,
+		// employee documents and document templates. Templates and contracts themselves are
+		// core HR and never plan-gated; only sharing and Word export are.
+		feat("document_sharing", erp, "ERP", "Document Share Links & Word Export"),
 		// Sprint 18: boosting an approved video on the client's own Meta ad account without the
 		// per-launch credit charge (ad money always goes from the client to Meta).
 		feat("paid_ads_launch", marketflow, "Marketing", "Paid Ads Launch (own Meta ad account)"),

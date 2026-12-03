@@ -117,6 +117,7 @@ func psERPBlock(tier int) []string {
 			"payroll", "appraisals", "recruitment", "training",
 			"basic_procurement", "asset_management", "budgeting", "advanced_reports",
 			"multi_department", "approval_workflows", "custom_workflows", "staff_fund_from_salary",
+			"document_sharing",
 		)
 	}
 	return base

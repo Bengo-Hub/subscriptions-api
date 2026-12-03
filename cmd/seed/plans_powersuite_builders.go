@@ -116,7 +116,7 @@ func powerSuiteFeatures(tier int) []string {
 			// ERP Professional (full suite)
 			"hr_management", "payroll", "basic_procurement", "leave_management",
 			"asset_management", "budgeting", "advanced_reports", "financial_planning", "bi_reports", "multi_department",
-			"approval_workflows", "custom_workflows", "staff_fund_from_salary",
+			"approval_workflows", "custom_workflows", "staff_fund_from_salary", "document_sharing",
 			// Gateway codes
 			"basic_inventory_access", "basic_logistics_access", "basic_treasury_access",
 		}
