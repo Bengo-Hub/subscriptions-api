@@ -78,6 +78,11 @@ var featureCatalog = mergeSharedCodes(func() []catalogEntry {
 		feat("wallet_management", treasury, "Payments & Gateways", "Digital Wallet Management"),
 		feat("payment_collection", treasury, "Payments & Gateways", "Online Payment Collection"),
 		feat("payment_links", treasury, "Payments & Gateways", "Shareable Payment Links"),
+		// Every pay screen offers the active online gateways first, then the fallback ladder (the
+		// gateway's offline paybill, then a manual M-PESA code). The platform default ladder runs
+		// for everyone; this code lets a tenant change the order, the steps and the standalone code.
+		feat("payment_fallback_ladder", treasury, "Payments & Gateways", "Payment Fallback Ladder").
+			described("Pay screens offer your online gateways first, then fall back to the gateway's offline paybill and a manual M-PESA code. Lets the business set its own order and steps."),
 		// Every plan but tier 1 PowerSuite holds this (planIntegrationFeatures), so it must not open Books.
 		feat("paystack_integration", platform, "Payments & Gateways", "Paystack Gateway"),
 		feat("mpesa_integration", treasury, "Payments & Gateways", "M-Pesa Integration (Daraja or PayHero)"),
@@ -216,6 +221,15 @@ var featureCatalog = mergeSharedCodes(func() []catalogEntry {
 		feat("stock_tracking", inventory, "Inventory", "Real-Time Stock Tracking"),
 		feat("low_stock_alerts", inventory, "Inventory", "Low-Stock Alerts"),
 		feat("purchase_orders", inventory, "Inventory", "Purchase Orders & GRN"),
+		// The price guard itself always runs on PO create, PO amend and goods receipt (it protects
+		// the books); this code unlocks the tenant's own warn and block factors (settings bag
+		// price_guard).
+		feat("purchase_price_guard", inventory, "Procurement", "Purchase Price Guard").
+			described("Checks order and receipt prices against the current cost per stock unit, refuses impossible units and prices and asks for a reason on a large jump. Lets the business set its own warning and blocking thresholds."),
+		// Inventory owns the switch and the receiving dialog; treasury pays the bill it raises for
+		// the receipt through the normal bill payment path.
+		feat("receipt_auto_settle", inventory, "Procurement", "Pay Suppliers on Receipt").
+			described("Record the cash, M-PESA or bank payment made to the supplier when goods arrive, on the goods receipt. Treasury pays the supplier bill for that receipt automatically."),
 		feat("basic_reports", inventory, "Inventory", "Basic Inventory Reports"),
 		feat("multi_warehouse", inventory, "Inventory", "Multi-Warehouse Management"),
 		feat("batch_expiry_tracking", inventory, "Inventory", "Batch & Expiry Tracking (FIFO)"),
@@ -342,6 +356,10 @@ var featureCatalog = mergeSharedCodes(func() []catalogEntry {
 		feat("appraisals", erp, "ERP", "Appraisals & Performance"),
 		feat("recruitment", erp, "ERP", "Recruitment"),
 		feat("training", erp, "ERP", "Training Management"),
+		// Public share links (link-only access, expiring) and Word export for contracts,
+		// employee documents and document templates. Templates and contracts themselves are
+		// core HR and never plan-gated; only sharing and Word export are.
+		feat("document_sharing", erp, "ERP", "Document Share Links & Word Export"),
 		lim("max_employees", erp, "Limits", "Employees", ""),
 		lim("max_departments", erp, "Limits", "Departments", ""),
 		lim("max_payroll_runs_per_month", erp, "Limits", "Payroll Runs", "/ month"),
@@ -356,10 +374,6 @@ var featureCatalog = mergeSharedCodes(func() []catalogEntry {
 		feat("landing_pages", marketflow, "Marketing", "Landing Pages"),
 		feat("email_sequences", marketflow, "Marketing", "Email Drip Sequences"),
 		feat("funnel_builder", marketflow, "Marketing", "Marketing Funnel Builder"),
-		// Public share links (link-only access, expiring) and Word export for contracts,
-		// employee documents and document templates. Templates and contracts themselves are
-		// core HR and never plan-gated; only sharing and Word export are.
-		feat("document_sharing", erp, "ERP", "Document Share Links & Word Export"),
 		// Sprint 18: boosting an approved video on the client's own Meta ad account without the
 		// per-launch credit charge (ad money always goes from the client to Meta).
 		feat("paid_ads_launch", marketflow, "Marketing", "Paid Ads Launch (own Meta ad account)"),

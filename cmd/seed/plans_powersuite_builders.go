@@ -25,9 +25,9 @@ func powerSuiteFeatures(tier int) []string {
 			"rider_management", "delivery_assignment", "basic_dispatch",
 			// Inventory Starter
 			"stock_tracking", "low_stock_alerts", "purchase_orders", "basic_reports",
-			"bulk_import",
-			// Treasury Starter
-			"wallet_management", "payment_collection",
+			"bulk_import", "purchase_price_guard",
+			// Treasury Starter (no AP yet, so no paying suppliers on receipt)
+			"wallet_management", "payment_collection", "payment_fallback_ladder",
 			"payment_links", "transaction_reports", "invoice_generation",
 			"basic_reconciliation", "customer_management",
 			// MarketFlow CRM Starter
@@ -56,8 +56,9 @@ func powerSuiteFeatures(tier int) []string {
 			// Inventory Growth additions
 			"stock_tracking", "low_stock_alerts", "purchase_orders", "basic_reports",
 			"bulk_import", "multi_warehouse", "inventory_multiple_images", "batch_expiry_tracking", "supplier_portal",
+			"purchase_price_guard", "receipt_auto_settle",
 			// Treasury Growth additions
-			"wallet_management", "payment_collection", "paystack_integration",
+			"wallet_management", "payment_collection", "paystack_integration", "payment_fallback_ladder",
 			"payment_links", "transaction_reports", "invoice_generation",
 			"basic_reconciliation", "customer_management", "vendor_management",
 			"multi_currency", "bulk_payouts",
@@ -97,9 +98,9 @@ func powerSuiteFeatures(tier int) []string {
 			// Inventory Professional additions
 			"stock_tracking", "low_stock_alerts", "purchase_orders", "basic_reports",
 			"multi_warehouse", "inventory_multiple_images", "batch_expiry_tracking", "supplier_portal",
-			"barcode_scanning", "bulk_import",
+			"barcode_scanning", "bulk_import", "purchase_price_guard", "receipt_auto_settle",
 			// Treasury Professional additions
-			"wallet_management", "payment_collection", "paystack_integration",
+			"wallet_management", "payment_collection", "paystack_integration", "payment_fallback_ladder",
 			"payment_links", "transaction_reports", "invoice_generation",
 			"basic_reconciliation", "customer_management", "vendor_management",
 			"multi_currency", "bulk_payouts", "escrow_management",

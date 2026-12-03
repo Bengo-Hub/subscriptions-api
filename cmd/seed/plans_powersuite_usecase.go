@@ -248,6 +248,8 @@ func psTreasuryBlock(tier int, vendorAtT1 bool) []string {
 		"wallet_management", "payment_collection", "payment_links", "transaction_reports",
 		"customer_management", "quotations", "ar_tracking", "ap_tracking",
 		"tax_codes", "etims_integration", "invoice_generation", "mpesa_integration",
+		// Goes with payment_collection: every tier collects online, so every tier sets its ladder.
+		"payment_fallback_ladder",
 	}
 	if vendorAtT1 {
 		base = append(base, "vendor_management")
@@ -278,9 +280,12 @@ func psPOSCore() []string {
 // psInventoryCore — inventory essentials at tier 1 for every family: catalog + stock +
 // procurement basics (PO/GRN + suppliers) + basic reports + transfers + stock take (granted at
 // tier 1 in every family by owner decision 2026-11-12; it was tier 2, tier 3 for pharmacy).
-// Tier 1 still has NO bulk import and NO stock alerts.
+// Tier 1 still has NO bulk import and NO stock alerts. The price guard and paying suppliers on
+// receipt go with purchase orders (tier 1); every family pairs this with psTreasuryBlock, whose
+// tier 1 already holds ap_tracking, so the bill a receipt settles exists at every tier.
 func psInventoryCore() []string {
-	return []string{"stock_tracking", "purchase_orders", "supplier_portal", "basic_reports", "stock_transfers", "stock_take"}
+	return []string{"stock_tracking", "purchase_orders", "supplier_portal", "basic_reports", "stock_transfers", "stock_take",
+		"purchase_price_guard", "receipt_auto_settle"}
 }
 
 // hospSuiteFeatures — Hospitality family (hotels, restaurants, bars, cafes).

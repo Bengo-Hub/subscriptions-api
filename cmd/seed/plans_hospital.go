@@ -53,7 +53,7 @@ func hospChemistCore() []string {
 func hospInventoryBlock(tier int) []string {
 	base := []string{
 		"stock_tracking", "lots_batches", "batch_expiry_tracking", "expiry_alerts",
-		"purchase_orders", "basic_reports", "basic_inventory_access",
+		"purchase_orders", "basic_reports", "basic_inventory_access", "purchase_price_guard",
 	}
 	if tier >= 2 {
 		base = append(base, "multi_warehouse", "bulk_import", "requisitions", "asset_management")
@@ -70,9 +70,12 @@ func hospTreasuryBlock(tier int) []string {
 	base := []string{
 		"wallet_management", "payment_collection", "payment_links", "transaction_reports",
 		"customer_management", "tax_codes", "etims_integration", "basic_treasury_access",
+		"payment_fallback_ladder",
 	}
 	if tier >= 2 {
 		base = append(base,
+			// Supplier bills come with vendor_management at tier 2, and with them paying on receipt.
+			"receipt_auto_settle",
 			"invoice_generation", "credit_notes", "vendor_management",
 			"ledger_posting", "treasury_approvals", "insurance_claims",
 		)
