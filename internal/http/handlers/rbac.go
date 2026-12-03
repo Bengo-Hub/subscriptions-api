@@ -232,13 +232,56 @@ func (h *RBACHandler) RegisterRoutes(r chi.Router) {
 	r.Get("/rbac/me/permissions", h.GetMyPermissions)
 	r.Get("/permissions", h.ListPermissions)
 
-	// Tenant-scoped admin operations
+	// Tenant-scoped admin operations: a platform owner, a service, or an admin of that same tenant
+	// only. Before 2026-12-03 any signed-in user could assign or revoke roles in any tenant.
 	r.Route("/tenants/{tenant}/rbac", func(r chi.Router) {
+		r.Use(requireTenantRBACAdmin)
 		r.Post("/assignments", h.AssignRole)
 		r.Get("/assignments", h.ListAssignments)
 		r.Delete("/assignments/{id}", h.RevokeRole)
 		r.Get("/roles", h.ListRoles)
 	})
+}
+
+// tenantAdminRoles may manage RBAC within their own tenant.
+var tenantAdminRoles = []string{"admin", "superuser", "superusers"}
+
+// requireTenantRBACAdmin lets through a service account, a platform owner, or a member of the
+// {tenant} in the path holding a tenant admin role; everyone else gets 403.
+func requireTenantRBACAdmin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if tenantRBACAllowed(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(rbacErrorResponse{Error: "tenant admin or platform owner required"})
+	})
+}
+
+func tenantRBACAllowed(r *http.Request) bool {
+	claims, ok := authclient.ClaimsFromContext(r.Context())
+	if !ok || claims == nil {
+		return false
+	}
+	if claims.IsService || claims.IsPlatformOwner {
+		return true
+	}
+	tenantID, err := uuid.Parse(chi.URLParam(r, "tenant"))
+	if err != nil {
+		return false
+	}
+	own, err := claims.TenantUUID()
+	if err != nil || own == nil || *own != tenantID {
+		return false
+	}
+	for _, role := range tenantAdminRoles {
+		if claims.HasRole(role) {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *RBACHandler) respondWithError(w http.ResponseWriter, code int, message string) {
