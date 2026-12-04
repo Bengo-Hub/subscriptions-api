@@ -81,3 +81,28 @@ func TestAPaidAddonGrantsItsPlansAICredits(t *testing.T) {
 		t.Fatalf("a paid add-on: %d %v %v", l, trial, err)
 	}
 }
+
+// notifications-api's provider health moves the platform SMS switch: a passing test turns it on, a
+// run of failures turns it off; other channels and unknown names are ignored.
+func TestChannelHealthMovesTheSMSSwitch(t *testing.T) {
+	f := newFixture(t, map[string]any{})
+	ctx := context.Background()
+	if err := f.svc.SetPlatformChannels(ctx, map[string]bool{billing.ServiceSMS: false}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.applyChannelHealth(ctx, channelHealthPayload{Channel: "SMS", Healthy: true}); err != nil {
+		t.Fatal(err)
+	}
+	if on, set := f.svc.channelSetting(ctx, nil, billing.ServiceSMS); !set || !on {
+		t.Fatalf("a passing test send should switch SMS on: on=%v set=%v", on, set)
+	}
+	if err := f.svc.applyChannelHealth(ctx, channelHealthPayload{Channel: "sms", Healthy: false, Reason: "10 failed sends"}); err != nil {
+		t.Fatal(err)
+	}
+	if on, _ := f.svc.channelSetting(ctx, nil, billing.ServiceSMS); on {
+		t.Fatal("a run of failures should switch SMS off")
+	}
+	if err := f.svc.applyChannelHealth(ctx, channelHealthPayload{Channel: "fax", Healthy: true}); err != nil {
+		t.Fatalf("an unknown channel is ignored: %v", err)
+	}
+}

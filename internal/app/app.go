@@ -339,6 +339,12 @@ func New(ctx context.Context) (*App, error) {
 		// VAT on credit purchases only when the platform charges it (treasury tax profile).
 		WithVAT(invoiceSvc.PlatformVATRate)
 	subscriptionSvc.SetAddonResolver(creditsSvc.AddonResolver())
+	// notifications-api's provider health moves the SMS credits switch (credits/channel_health.go).
+	if natsConn != nil {
+		if err := creditsSvc.SubscribeChannelHealth(natsConn); err != nil {
+			log.Warn("failed to subscribe to notifications.channel.health (non-fatal)", zap.Error(err))
+		}
+	}
 	subscriptionSvc.SetUIBaseURL(cfg.Services.SubscriptionsUI)
 	subscriptionSvc.SetEmailLicensePolicy(subscriptions.EmailLicensePolicyFromDays(
 		cfg.EmailLicense.RenewLeadDays, cfg.EmailLicense.GraceDays, cfg.EmailLicense.SuspendDays))
