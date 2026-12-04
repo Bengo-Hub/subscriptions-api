@@ -97,6 +97,11 @@ func (s *Service) InitiateMixPurchase(ctx context.Context, tenantID uuid.UUID, l
 	if s.subs.IsExemptTenant(ctx, tenantID) && (!aiService(first) || s.subs.IsPlatformTenant(ctx, tenantID)) {
 		return nil, fmt.Errorf("tenant is exempt from subscriptions and needs no purchase")
 	}
+	for _, o := range offers {
+		if !s.Available(ctx, tenantID, o.Service) {
+			return nil, fmt.Errorf("%w: %s", ErrServiceUnavailable, o.Service.Label)
+		}
+	}
 	cov, err := s.Coverage(ctx, tenantID, first)
 	if err != nil {
 		return nil, err

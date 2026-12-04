@@ -166,8 +166,11 @@ func (s *Service) refillOne(ctx context.Context, sub *ent.TenantSubscription, wi
 		case spec.PlanQuotaKey != "":
 			// A paid trial gets no included allowance (allowanceLimit). Its own key keeps the
 			// month's real grant free for the first payment later the same month.
-			limit := allowanceLimit(sub, spec.PlanQuotaKey)
-			if sub.Status == tenantsubscription.StatusTRIAL {
+			limit, trial, err := s.allowance(ctx, sub, spec.PlanQuotaKey)
+			if err != nil {
+				return n, err
+			}
+			if trial {
 				key += ":trial"
 			}
 			if limit > 0 {

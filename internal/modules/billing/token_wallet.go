@@ -209,12 +209,27 @@ type TransactionEntry struct {
 	UnitCostKes     *float64  `json:"unit_cost_kes,omitempty"`
 	Description     string    `json:"description,omitempty"`
 	CreatedAt       time.Time `json:"created_at"`
+	// Wallet says which balance the row moved when a history lists more than one: "plan" for the
+	// recurring allowance, "bundle" for bought units.
+	Wallet string `json:"wallet,omitempty"`
 }
 
 // ListTransactions returns paginated ledger entries for a tenant+service, newest first.
 func (s *TokenWalletService) ListTransactions(ctx context.Context, tenantID uuid.UUID, serviceTag string, limit, offset int) ([]TransactionEntry, int, error) {
+	return s.ListServiceTransactions(ctx, tenantID, serviceTag, "", limit, offset)
+}
+
+// ListServiceTransactions returns the rows of a service's bundle wallet and, when quotaTag is set,
+// of its allowance wallet, newest first, so a spend paid from the plan's allowance shows in the
+// tenant's history like one paid from a bundle (2026-12-04: storyboards paid from the plan's
+// credits were missing from MarketFlow's recent activity).
+func (s *TokenWalletService) ListServiceTransactions(ctx context.Context, tenantID uuid.UUID, bundleTag, quotaTag string, limit, offset int) ([]TransactionEntry, int, error) {
+	tags := []string{bundleTag}
+	if quotaTag != "" && quotaTag != bundleTag {
+		tags = append(tags, quotaTag)
+	}
 	q := s.orm.ApiTokenTransaction.Query().
-		Where(apitokentransaction.TenantIDEQ(tenantID), apitokentransaction.ServiceTagEQ(serviceTag)).
+		Where(apitokentransaction.TenantIDEQ(tenantID), apitokentransaction.ServiceTagIn(tags...)).
 		Order(ent.Desc(apitokentransaction.FieldCreatedAt))
 
 	total, err := q.Count(ctx)
@@ -243,6 +258,12 @@ func (s *TokenWalletService) ListTransactions(ctx context.Context, tenantID uuid
 		}
 		if r.Description != nil {
 			entry.Description = *r.Description
+		}
+		if len(tags) > 1 {
+			entry.Wallet = "bundle"
+			if r.ServiceTag == quotaTag {
+				entry.Wallet = "plan"
+			}
 		}
 		entries = append(entries, entry)
 	}

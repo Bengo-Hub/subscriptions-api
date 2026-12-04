@@ -87,7 +87,12 @@ func newFixture(t *testing.T, planLimits map[string]any) *fixture {
 	}
 	log := zap.NewNop()
 	subs := subscriptions.New(client, log, nil, "", uuid.Nil)
-	return &fixture{svc: New(log, client, billing.NewTokenWalletService(log, client, db), subs), orm: client, db: db, tenantID: tn.ID, subID: sub.ID}
+	svc := New(log, client, billing.NewTokenWalletService(log, client, db), subs)
+	// SMS is off by default (availability.go); these tests cover SMS billing, so it is switched on.
+	if err := svc.SetPlatformChannels(ctx, map[string]bool{billing.ServiceSMS: true}); err != nil {
+		t.Fatal(err)
+	}
+	return &fixture{svc: svc, orm: client, db: db, tenantID: tn.ID, subID: sub.ID}
 }
 
 func (f *fixture) bal(t *testing.T, tag string) int64 {

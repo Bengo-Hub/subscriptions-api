@@ -122,6 +122,9 @@ func (s *Service) InitiatePurchase(ctx context.Context, in PurchaseInput) (map[s
 	if s.subs.IsExemptTenant(ctx, in.TenantID) && (!aiService(offer.Service) || s.subs.IsPlatformTenant(ctx, in.TenantID)) {
 		return nil, fmt.Errorf("tenant is exempt from subscriptions and needs no purchase")
 	}
+	if !s.Available(ctx, in.TenantID, offer.Service) {
+		return nil, fmt.Errorf("%w: %s", ErrServiceUnavailable, offer.Service.Label)
+	}
 	cov, err := s.Coverage(ctx, in.TenantID, offer.Service)
 	if err != nil {
 		return nil, err
@@ -342,10 +345,23 @@ func (s *Service) activateTier(ctx context.Context, tenantID uuid.UUID, offer Pu
 
 // AddonResolver returns the checkout pricer to register on the subscriptions service.
 func AddonResolver() subscriptions.AddonResolver {
+	return addonResolver(nil)
+}
+
+// AddonResolver is the checkout pricer that also refuses a channel switched off at platform level
+// (availability.go), so a plan checkout cannot sell SMS units while SMS is off.
+func (s *Service) AddonResolver() subscriptions.AddonResolver {
+	return addonResolver(s)
+}
+
+func addonResolver(s *Service) subscriptions.AddonResolver {
 	return func(sel subscriptions.AddonSelection) (subscriptions.AddonOffer, error) {
 		offer, err := ResolveOffer(sel.Service, PurchaseKind(sel.Kind), sel.Code)
 		if err != nil {
 			return subscriptions.AddonOffer{}, err
+		}
+		if s != nil && !s.Available(context.Background(), uuid.Nil, offer.Service) {
+			return subscriptions.AddonOffer{}, fmt.Errorf("%w: %s", ErrServiceUnavailable, offer.Service.Label)
 		}
 		if offer.Retired {
 			return subscriptions.AddonOffer{}, fmt.Errorf("%s is no longer sold", offer.Label)

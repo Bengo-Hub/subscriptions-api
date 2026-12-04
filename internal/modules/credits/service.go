@@ -52,6 +52,9 @@ type Service struct {
 	capMu    sync.RWMutex
 	capValue float64
 	capAt    time.Time
+
+	// avail caches the channel switches (availability.go).
+	avail availCache
 }
 
 // New creates the credits service.
@@ -93,6 +96,10 @@ func (s *Service) Coverage(ctx context.Context, tenantID uuid.UUID, spec billing
 	if s.subs.IsExemptTenant(ctx, tenantID) && (!aiService(spec) || s.subs.IsPlatformTenant(ctx, tenantID)) {
 		return Coverage{Exempt: true, Covered: true}, nil
 	}
+	if !s.Available(ctx, tenantID, spec) {
+		// Switched off at platform level (availability.go): nothing is spent or bought.
+		return Coverage{Reason: ReasonServiceUnavailable}, nil
+	}
 	sub, err := s.subs.SubscriptionByTenant(ctx, tenantID)
 	if err != nil {
 		if ent.IsNotFound(err) {
@@ -133,7 +140,10 @@ func (s *Service) Coverage(ctx context.Context, tenantID uuid.UUID, spec billing
 			cov.Unlimited = tier.MonthlyUnit < 0
 		}
 	case spec.PlanQuotaKey != "":
-		limit := allowanceLimit(sub, spec.PlanQuotaKey)
+		limit, _, err := s.allowance(ctx, sub, spec.PlanQuotaKey)
+		if err != nil {
+			return Coverage{}, err
+		}
 		cov.QuotaLive = limit != 0
 		cov.Unlimited = limit < 0
 	default:
@@ -163,6 +173,8 @@ type ConsumeInput struct {
 	Description string
 	// PlatformScope marks platform-owned sends (OTP, platform invoices) that are never billed.
 	PlatformScope bool
+	// BoughtFirst spends bought units before the plan allowance (media and premium models, decision 240).
+	BoughtFirst bool
 }
 
 // Consume decides and records a spend. Exempt tenants and platform-scope sends are allowed and
@@ -191,6 +203,7 @@ func (s *Service) Consume(ctx context.Context, in ConsumeInput) (Decision, error
 	req := billing.ConsumeRequest{
 		TenantID: in.TenantID, Service: spec, Units: in.Units, Key: in.Key, Description: in.Description,
 		SubscriptionID: cov.Sub.ID, AllowOverage: cov.OverageOK, UnlimitedQuota: cov.Unlimited && cov.QuotaLive,
+		BoughtFirst: in.BoughtFirst,
 	}
 	if !cov.QuotaLive {
 		// An expired tier must not keep spending its stale allowance between the expiry and the
@@ -260,13 +273,57 @@ func allowanceLimit(sub *ent.TenantSubscription, key string) int64 {
 		// A trial gets the small starter grant of AI credits only (owner, 2026-12-03), never the
 		// plan's monthly allowance, which starts with the first payment. The renewal keys it
 		// ":trial", so it is granted once for the trial period.
-		if key == "ai_credits_monthly" && TrialStarterCredits > 0 {
+		if key == aiAllowanceKey && TrialStarterCredits > 0 {
 			return TrialStarterCredits
 		}
 		return 0
 	}
 	return planLimit(sub, key)
 }
+
+// allowance is the included monthly allowance for key that is in force for sub: the paid plan's
+// (allowanceLimit), raised by the plan of a paid product add-on, such as MarketFlow Growth bought
+// next to a Treasury plan. Before 2026-12-04 only the base plan was read, so an add-on's included
+// AI credits were shown on the usage page but never granted. An add-on still on its own trial
+// grants the starter credits only, like a trial subscription; trial is then true, and the
+// refill keys that grant apart from the first paid month's.
+func (s *Service) allowance(ctx context.Context, sub *ent.TenantSubscription, key string) (limit int64, trial bool, err error) {
+	limit = allowanceLimit(sub, key)
+	if sub.Status == tenantsubscription.StatusTRIAL || limit < 0 {
+		return limit, sub.Status == tenantsubscription.StatusTRIAL, nil
+	}
+	rows, err := s.orm.ProductSubscription.Query().
+		Where(
+			productsubscription.TenantSubscriptionIDEQ(sub.ID),
+			productsubscription.StatusIn(productsubscription.StatusActive, productsubscription.StatusTrial),
+			productsubscription.OverridePlanIDNotNil(),
+		).
+		WithOverridePlan().
+		All(ctx)
+	if err != nil {
+		return limit, false, err
+	}
+	trialAddon := false
+	for _, ps := range rows {
+		l := limitOf(ps.Edges.OverridePlan, key)
+		switch {
+		case l == 0:
+		case ps.Status == productsubscription.StatusTrial:
+			trialAddon = true
+		case l < 0:
+			return -1, false, nil
+		case l > limit:
+			limit = l
+		}
+	}
+	if limit == 0 && trialAddon && key == aiAllowanceKey && TrialStarterCredits > 0 {
+		return TrialStarterCredits, true, nil
+	}
+	return limit, false, nil
+}
+
+// aiAllowanceKey is the plan limit that grants included AI credits.
+const aiAllowanceKey = "ai_credits_monthly"
 
 // TrialStarterCredits is the trial's one-time AI credit grant, set at startup from
 // CREDITS_TRIAL_STARTER (default 20; 0 turns it off).

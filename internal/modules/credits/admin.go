@@ -387,6 +387,8 @@ type AdminSettings struct {
 	UpdatedAt            *time.Time `json:"updated_at,omitempty"`
 	// LowBalance is the platform default alert line every tenant inherits (alert_settings.go).
 	LowBalance AlertLine `json:"low_balance"`
+	// Channels are the platform switches of each credit channel (availability.go).
+	Channels []ChannelSetting `json:"channels"`
 }
 
 // ValidateOverageCap accepts zero (no cap) up to MaxOverageCapKES and rejects NaN, infinity,
@@ -415,6 +417,7 @@ func (s *Service) Settings(ctx context.Context) (AdminSettings, error) {
 		return AdminSettings{}, err
 	}
 	out.LowBalance = line
+	out.Channels = s.PlatformChannels(ctx)
 	cfg, err := s.orm.ServiceConfig.Query().
 		Where(serviceconfig.ConfigKeyEQ(OverageCapConfigKey), serviceconfig.TenantIDIsNil()).Only(ctx)
 	switch {

@@ -245,6 +245,33 @@ var metricDisplayMap = map[string]metricMeta{
 	"pos_terminals":   {name: "POS Terminals", unit: "terminals"},
 	"transactions":    {name: "Transactions", unit: "transactions"},
 	"inventory_items": {name: "Inventory Items", unit: "items"},
+	// Included credits are read from the credit ledger, not usage_events (allowanceMetric).
+	"ai_credits_monthly": {name: "AI credits included in your plan", unit: "credits"},
+}
+
+// allowanceMetric fills a plan limit that grants a credit allowance (ai_credits_monthly) from the
+// allowance wallet: used is what this period's spends took from it and the limit is what the
+// period really granted (a trial's starter credits, a plan change's top-up). The usage_events
+// count it used to read was never written for credits, so the page said "0 of 150" while
+// storyboards and chat had spent the allowance (2026-12-04). ok is false when the key is not a
+// credit allowance or the tenant has no allowance wallet yet.
+func (h *UsageHandler) allowanceMetric(ctx context.Context, tenantID uuid.UUID, limitKey string, planLimit int) (used, limit int, ok bool) {
+	spec, found := billing.ServiceByPlanQuotaKey(limitKey)
+	if !found || h.orm == nil {
+		return 0, 0, false
+	}
+	use, err := billing.ReadAllowanceUse(ctx, h.orm, tenantID, spec.QuotaTag)
+	if err != nil {
+		h.log.Warn("read allowance use", zap.String("tenant_id", tenantID.String()), zap.Error(err))
+		return 0, 0, false
+	}
+	if !use.Found {
+		return 0, 0, false
+	}
+	if planLimit < 0 {
+		return int(use.Used), -1, true
+	}
+	return int(use.Used), int(use.Granted), true
 }
 
 // limitKeyForMetric is retired — every caller now goes through billing.ResolveLimitKey,
@@ -375,6 +402,9 @@ func (h *UsageHandler) GetUsageSummary(w http.ResponseWriter, r *http.Request) {
 		}
 
 		used := int(usedByType[metricType])
+		if u, l, ok := h.allowanceMetric(ctx, tenantID, limitKey, limit); ok {
+			used, limit = u, l
+		}
 		metrics = append(metrics, metricResult{
 			Name:      meta.name,
 			Key:       metricType,

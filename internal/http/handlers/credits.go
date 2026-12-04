@@ -38,6 +38,8 @@ type creditSpendRequest struct {
 	Key           string `json:"key"`
 	Description   string `json:"description"`
 	PlatformScope bool   `json:"platform_scope"`
+	// BoughtFirst spends bought units before the plan allowance (media and premium models).
+	BoughtFirst bool `json:"bought_first"`
 }
 
 // Consume godoc
@@ -68,7 +70,7 @@ func (h *CreditsHandler) Consume(w http.ResponseWriter, r *http.Request) {
 	}
 	dec, err := h.svc.Consume(r.Context(), credits.ConsumeInput{
 		TenantID: tenantID, Service: chi.URLParam(r, "service"), Units: req.Units, Key: req.Key,
-		Description: req.Description, PlatformScope: req.PlatformScope,
+		Description: req.Description, PlatformScope: req.PlatformScope, BoughtFirst: req.BoughtFirst,
 	})
 	if err != nil {
 		h.log.Error("credits consume failed", zap.Error(err))
@@ -137,7 +139,7 @@ func (h *CreditsHandler) tenant(w http.ResponseWriter, r *http.Request) (uuid.UU
 // @Router /credits/catalog [get]
 func (h *CreditsHandler) Catalog(w http.ResponseWriter, r *http.Request) {
 	// currency is the one all prices in the list are in (billing.CreditCurrency).
-	writeJSON(w, http.StatusOK, map[string]any{"services": credits.Catalog(), "currency": billing.CreditCurrency})
+	writeJSON(w, http.StatusOK, map[string]any{"services": h.svc.PlatformCatalog(r.Context()), "currency": billing.CreditCurrency})
 }
 
 // List godoc
@@ -163,7 +165,7 @@ func (h *CreditsHandler) List(w http.ResponseWriter, r *http.Request) {
 }
 
 // Transactions godoc
-// @Summary Bundle wallet history
+// @Summary Credit history of a service (bought units and the plan allowance)
 // @Tags Credits
 // @Produce json
 // @Security BearerAuth
@@ -184,7 +186,8 @@ func (h *CreditsHandler) Transactions(w http.ResponseWriter, r *http.Request) {
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
-	entries, total, err := h.svc.Wallets().ListTransactions(r.Context(), tenantID, spec.BundleTag, limit, offset)
+	// The allowance wallet is listed too, so a spend paid from the plan's credits shows.
+	entries, total, err := h.svc.Wallets().ListServiceTransactions(r.Context(), tenantID, spec.BundleTag, spec.QuotaTag, limit, offset)
 	if err != nil {
 		h.log.Error("credits transactions failed", zap.Error(err))
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load history"})
@@ -225,7 +228,7 @@ func (h *CreditsHandler) Purchase(w http.ResponseWriter, r *http.Request) {
 		Kind: credits.PurchaseKind(req.Kind), Code: req.Code, ReturnURL: req.ReturnURL,
 	})
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writePurchaseError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, intent)
@@ -259,7 +262,7 @@ func (h *CreditsHandler) PurchaseMix(w http.ResponseWriter, r *http.Request) {
 	}
 	intent, err := h.svc.InitiateMixPurchase(r.Context(), tenantID, req.Lines, req.ReturnURL)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writePurchaseError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, intent)
@@ -305,7 +308,7 @@ func (h *CreditsHandler) S2SPurchase(w http.ResponseWriter, r *http.Request) {
 		Phone: phone, Source: req.Source, SourceRef: req.SourceRef,
 	})
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writePurchaseError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, intent)
@@ -677,11 +680,14 @@ type creditAdminSettingsRequest struct {
 	OverageCapKES   *float64 `json:"overage_cap_kes"`
 	LowBalanceRatio *float64 `json:"low_balance_ratio"`
 	LowBalanceUnits *int64   `json:"low_balance_units"`
+	// Channels switch credit channels on or off for every business, e.g. {"sms": true} once an
+	// SMS provider is fully configured. A business's own service_configs row overrides it.
+	Channels map[string]bool `json:"channels"`
 }
 
 // AdminPutSettings godoc
 // @Summary Change platform messaging settings (platform owner)
-// @Description overage_cap_kes is the most unpaid overage in KES a tenant can run up before SMS and WhatsApp sends pause. 0 means no cap, the maximum is 1,000,000, two decimal places at most. Takes effect immediately on the serving replica and within one minute on the others. low_balance_ratio (0.01 to 0.9) and low_balance_units (0 to 1,000,000) are the platform default low-balance alert lines every tenant inherits. Send any one or more fields.
+// @Description overage_cap_kes is the most unpaid overage in KES a tenant can run up before SMS and WhatsApp sends pause. 0 means no cap, the maximum is 1,000,000, two decimal places at most. Takes effect immediately on the serving replica and within one minute on the others. low_balance_ratio (0.01 to 0.9) and low_balance_units (0 to 1,000,000) are the platform default low-balance alert lines every tenant inherits. channels switches credit channels (sms, whatsapp, ai_credits) for every business; a channel that is off cannot be bought or used. SMS is off until set. Send any one or more fields.
 // @Tags Credits
 // @Accept json
 // @Produce json
@@ -694,8 +700,8 @@ type creditAdminSettingsRequest struct {
 func (h *CreditsHandler) AdminPutSettings(w http.ResponseWriter, r *http.Request) {
 	var req creditAdminSettingsRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil ||
-		(req.OverageCapKES == nil && req.LowBalanceRatio == nil && req.LowBalanceUnits == nil) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "send overage_cap_kes, low_balance_ratio or low_balance_units"})
+		(req.OverageCapKES == nil && req.LowBalanceRatio == nil && req.LowBalanceUnits == nil && len(req.Channels) == 0) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "send overage_cap_kes, low_balance_ratio, low_balance_units or channels"})
 		return
 	}
 	if req.OverageCapKES != nil {
@@ -707,6 +713,17 @@ func (h *CreditsHandler) AdminPutSettings(w http.ResponseWriter, r *http.Request
 	if err := credits.ValidateAlertLine(req.LowBalanceRatio, req.LowBalanceUnits); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
+	}
+	if err := credits.ValidateChannels(req.Channels); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if len(req.Channels) > 0 {
+		if err := h.svc.SetPlatformChannels(r.Context(), req.Channels); err != nil {
+			h.log.Error("credits admin channel update failed", zap.Error(err))
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save settings"})
+			return
+		}
 	}
 	if req.LowBalanceRatio != nil || req.LowBalanceUnits != nil {
 		if err := h.svc.SetPlatformAlertLine(r.Context(), req.LowBalanceRatio, req.LowBalanceUnits); err != nil {
@@ -752,4 +769,14 @@ func (h *CreditsHandler) Referrals(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, sum)
+}
+
+// writePurchaseError answers a refused purchase: 409 with code service_unavailable for a channel
+// switched off at platform level (SMS until its provider is configured), 400 otherwise.
+func writePurchaseError(w http.ResponseWriter, err error) {
+	if errors.Is(err, credits.ErrServiceUnavailable) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": credits.ReasonServiceUnavailable})
+		return
+	}
+	writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 }

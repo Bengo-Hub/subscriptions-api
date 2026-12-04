@@ -16,12 +16,15 @@ type ServiceSnapshot struct {
 	Service string `json:"service"`
 	Label   string `json:"label"`
 	// Group, Name, MetaCategory and Explainer describe a WhatsApp category in plain words.
-	Group         string                 `json:"group,omitempty"`
-	Name          string                 `json:"name,omitempty"`
-	MetaCategory  string                 `json:"meta_category,omitempty"`
-	Explainer     string                 `json:"explainer,omitempty"`
-	Exempt        bool                   `json:"exempt"`
-	Covered       bool                   `json:"covered"`
+	Group        string `json:"group,omitempty"`
+	Name         string `json:"name,omitempty"`
+	MetaCategory string `json:"meta_category,omitempty"`
+	Explainer    string `json:"explainer,omitempty"`
+	Exempt       bool   `json:"exempt"`
+	Covered      bool   `json:"covered"`
+	// Available is false while the channel is switched off at platform level (availability.go):
+	// nothing can be bought or spent, and Bundles and Tiers are empty.
+	Available     bool                   `json:"available"`
 	Reason        string                 `json:"reason,omitempty"`
 	BundleBalance int64                  `json:"bundle_balance"`
 	QuotaBalance  int64                  `json:"quota_balance"`
@@ -51,6 +54,8 @@ type CatalogEntry struct {
 	UnitPriceKES float64                `json:"unit_price_kes"`
 	Bundles      []billing.CreditBundle `json:"bundles"`
 	Tiers        []billing.CreditTier   `json:"tiers"`
+	// Available is false while the channel is switched off at platform level (availability.go).
+	Available bool `json:"available"`
 }
 
 // Catalog returns what can be bought, with no tenant state, for pricing pages and docs. Retired
@@ -64,7 +69,7 @@ func Catalog() []CatalogEntry {
 		}
 		out = append(out, CatalogEntry{
 			Service: spec.Code, Label: spec.Label, Group: spec.Group, Name: spec.Name, MetaCategory: spec.MetaCategory,
-			Explainer: spec.Explainer, UnitPriceKES: spec.UnitPriceKES, Bundles: spec.OfferedBundles(), Tiers: spec.OfferedTiers(),
+			Explainer: spec.Explainer, UnitPriceKES: spec.UnitPriceKES, Bundles: spec.OfferedBundles(), Tiers: spec.OfferedTiers(), Available: true,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Service < out[j].Service })
@@ -98,8 +103,12 @@ func (s *Service) Snapshot(ctx context.Context, tenantID uuid.UUID, spec billing
 	}
 	snap := ServiceSnapshot{
 		Service: spec.Code, Label: spec.Label, Group: spec.Group, Name: spec.Name, MetaCategory: spec.MetaCategory,
-		Explainer: spec.Explainer, Exempt: cov.Exempt, Covered: cov.Covered, Reason: cov.Reason,
+		Explainer: spec.Explainer, Exempt: cov.Exempt, Covered: cov.Covered, Reason: cov.Reason, Available: true,
 		Unlimited: cov.Unlimited, UnitPriceKES: spec.UnitPriceKES, Bundles: spec.OfferedBundles(), Tiers: spec.OfferedTiers(),
+	}
+	if cov.Reason == ReasonServiceUnavailable {
+		// Switched off at platform level: shown greyed, with nothing to buy.
+		snap.Available, snap.Bundles, snap.Tiers = false, []billing.CreditBundle{}, []billing.CreditTier{}
 	}
 	if bal, err := s.wallets.GetBalance(ctx, tenantID, spec.BundleTag); err == nil {
 		snap.BundleBalance = bal.Balance

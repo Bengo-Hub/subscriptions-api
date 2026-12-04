@@ -56,6 +56,10 @@ type ConsumeRequest struct {
 	OverageCapKES float64
 	// UnlimitedQuota records quota spending without reducing the quota wallet (an unlimited tier).
 	UnlimitedQuota bool
+	// BoughtFirst takes bought units (the bundle wallet) before the recurring allowance, the rest from
+	// the allowance. Media and premium models set it, so a trial's starter credits never pay for paid
+	// providers while bought credits are there (owner, decision 240). False keeps quota first.
+	BoughtFirst bool
 }
 
 // ConsumeResult reports how a spend was funded.
@@ -195,7 +199,8 @@ func (s *TokenWalletService) requireDB() error {
 	return nil
 }
 
-// Consume spends units from the service in quota, bundle, overage order. A refused spend writes
+// Consume spends units from the service in quota, bundle, overage order (bundle first with
+// BoughtFirst, see splitSpend). A refused spend writes
 // nothing. A replayed key returns the original funding split without spending again.
 func (s *TokenWalletService) Consume(ctx context.Context, req ConsumeRequest) (ConsumeResult, error) {
 	if err := s.requireDB(); err != nil {
@@ -230,21 +235,11 @@ func (s *TokenWalletService) Consume(ctx context.Context, req ConsumeRequest) (C
 		}
 	}
 
-	remaining := req.Units
-	var fromQuota, fromBundle int64
+	var quotaBal int64
 	if quota != nil {
-		if req.UnlimitedQuota {
-			fromQuota = remaining
-		} else if quota.balance > 0 {
-			fromQuota = min64(remaining, quota.balance)
-		}
-		remaining -= fromQuota
+		quotaBal = quota.balance
 	}
-	if remaining > 0 && bundle.balance > 0 {
-		fromBundle = min64(remaining, bundle.balance)
-		remaining -= fromBundle
-	}
-	overage := remaining
+	fromQuota, fromBundle, overage := splitSpend(req.Units, quota != nil, quotaBal, bundle.balance, req.UnlimitedQuota, req.BoughtFirst)
 
 	var overageKES float64
 	if overage > 0 {
@@ -713,4 +708,37 @@ func (s *TokenWalletService) CreditKeysLike(ctx context.Context, tenantID uuid.U
 		out[k] = true
 	}
 	return out, rows.Err()
+}
+
+// splitSpend funds units from the allowance (when the service has one) and the bundle: allowance
+// first, or bundle first when boughtFirst is set. An unlimited allowance pays everything and
+// keeps bought units. What neither covers is returned as overage.
+func splitSpend(units int64, hasQuota bool, quotaBal, bundleBal int64, unlimitedQuota, boughtFirst bool) (fromQuota, fromBundle, overage int64) {
+	remaining := units
+	takeQuota := func() {
+		if !hasQuota {
+			return
+		}
+		switch {
+		case unlimitedQuota:
+			fromQuota = remaining
+		case quotaBal > 0:
+			fromQuota = min64(remaining, quotaBal)
+		}
+		remaining -= fromQuota
+	}
+	takeBundle := func() {
+		if remaining > 0 && bundleBal > 0 {
+			fromBundle = min64(remaining, bundleBal)
+			remaining -= fromBundle
+		}
+	}
+	if boughtFirst && !unlimitedQuota {
+		takeBundle()
+		takeQuota()
+	} else {
+		takeQuota()
+		takeBundle()
+	}
+	return fromQuota, fromBundle, remaining
 }

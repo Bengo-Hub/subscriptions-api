@@ -317,7 +317,8 @@ func (s *Service) autoTopupOne(ctx context.Context, ps *ent.ProductSubscription,
 	if sub.Status != tenantsubscription.StatusACTIVE && sub.Status != tenantsubscription.StatusTRIAL {
 		return "skipped", nil
 	}
-	if s.subs.IsExemptTenant(ctx, sub.TenantID) {
+	if s.subs.IsExemptTenant(ctx, sub.TenantID) || !s.Available(ctx, sub.TenantID, spec) {
+		// A channel switched off is never bought, by hand or automatically.
 		return "skipped", nil
 	}
 	bal, err := s.wallets.GetBalance(ctx, sub.TenantID, spec.BundleTag)

@@ -338,7 +338,7 @@ func New(ctx context.Context) (*App, error) {
 	creditsSvc := credits.New(log, ormClient, billing.NewTokenWalletService(log, ormClient, sqlDB), subscriptionSvc).
 		// VAT on credit purchases only when the platform charges it (treasury tax profile).
 		WithVAT(invoiceSvc.PlatformVATRate)
-	subscriptionSvc.SetAddonResolver(credits.AddonResolver())
+	subscriptionSvc.SetAddonResolver(creditsSvc.AddonResolver())
 	subscriptionSvc.SetUIBaseURL(cfg.Services.SubscriptionsUI)
 	subscriptionSvc.SetEmailLicensePolicy(subscriptions.EmailLicensePolicyFromDays(
 		cfg.EmailLicense.RenewLeadDays, cfg.EmailLicense.GraceDays, cfg.EmailLicense.SuspendDays))
