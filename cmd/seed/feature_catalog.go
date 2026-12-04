@@ -445,6 +445,9 @@ var featureCatalog = mergeSharedCodes(func() []catalogEntry {
 			described("Make your own version of an ad you liked: the Studio keeps the idea and uses your brand, product and words. How many a month is ad_remix_monthly."),
 		lim("ad_remix_monthly", marketflow, "Limits", "Ad Remixes", "/ month").
 			described("How many ads you can remix each month. -1 is unlimited."),
+		// "Made for you today" prompts (owner, 2026-12-04, plan item 55; no feature code).
+		lim("today_prompts_daily", marketflow, "Limits", "Prompts Made for You", "/ day").
+			described("How many video or poster ideas the team writes for you each day."),
 		feat("marketflow_ad_tactics", marketflow, "AI Studio", "Ad Tactics").
 			described("Pick a proven ad tactic (problem and fix, before and after, a customer's story and more) for a video or poster."),
 		feat("marketflow_teaser_series", marketflow, "AI Studio", "Teaser Series").

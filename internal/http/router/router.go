@@ -109,6 +109,12 @@ func New(
 			// Platform WhatsApp cost report (notifications-api), service key only.
 			r.Get("/s2s/credits/whatsapp-usage", creditsHandler.WhatsAppUsage)
 		}
+		// Measured usage from a service (MarketFlow's daily AI cost ledger), service key checked
+		// inside the handler, like the s2s credit routes.
+		if usageHandler != nil {
+			r.Post("/s2s/usage/report", usageHandler.S2SReport)
+			r.Get("/s2s/usage/summary", usageHandler.S2SSummary)
+		}
 
 		// mail-ui's hard delete syncs the licence here with INTERNAL_SERVICE_KEY. It sits outside
 		// RequireAuth because that middleware checks X-API-Key against auth-api's client keys, not

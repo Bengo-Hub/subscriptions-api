@@ -133,6 +133,19 @@ func marketflowStudioFeatures(tier int) []string {
 // Growth 60, Pro and Business unlimited (-1).
 var marketflowAdRemixMonthly = map[int]int{1: 3, 2: 20, 3: 60, 4: -1, 5: -1}
 
+// marketflowTodayPrompts is today_prompts_daily per tier (owner, 2026-12-04, plan item 55): how
+// many "Made for you today" video or poster prompts the team writes a day. Starter 1, Lite and
+// Growth 3, Pro and Business 5; tiers past Business keep 5.
+var marketflowTodayPrompts = map[int]int{1: 1, 2: 3, 3: 3, 4: 5, 5: 5}
+
+// marketflowTodayPromptsLimit is today_prompts_daily for a tier.
+func marketflowTodayPromptsLimit(tier int) int {
+	if n, ok := marketflowTodayPrompts[tier]; ok {
+		return n
+	}
+	return 5
+}
+
 // marketflowAdRemixLimit is ad_remix_monthly for a tier (tiers past Business are unlimited).
 func marketflowAdRemixLimit(tier int) int {
 	if n, ok := marketflowAdRemixMonthly[tier]; ok {
@@ -218,6 +231,7 @@ func marketflowPlanLimits(tier int) map[string]any {
 		limits[k] = v
 	}
 	limits["ad_remix_monthly"] = marketflowAdRemixLimit(tier)
+	limits["today_prompts_daily"] = marketflowTodayPromptsLimit(tier)
 	return limits
 }
 

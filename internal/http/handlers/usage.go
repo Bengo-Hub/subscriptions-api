@@ -26,6 +26,8 @@ type UsageHandler struct {
 	orm     *ent.Client
 	cache   *redis.Client
 	overage *billing.OverageService
+	// serviceKey is the internal service key S2SReport accepts (WithServiceKey).
+	serviceKey string
 }
 
 // NewUsageHandler creates a new UsageHandler.
