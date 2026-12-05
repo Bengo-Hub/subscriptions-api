@@ -13,6 +13,7 @@ import (
 
 	"github.com/bengobox/subscription-service/internal/modules/billing"
 	"github.com/bengobox/subscription-service/internal/modules/credits"
+	"github.com/bengobox/subscription-service/internal/modules/subscriptions"
 )
 
 // CreditsHandler exposes the shared credits engine: S2S spend and refund for services that send
@@ -232,6 +233,48 @@ func (h *CreditsHandler) Purchase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, intent)
+}
+
+// ConfirmPurchase godoc
+// @Summary Grant a paid credit purchase now
+// @Description Called by the page that took the payment once Treasury reports it paid, so the units are in the balance before the page reloads it. Treasury is asked for the intent's status, so nothing is granted for an unpaid intent; the grant is keyed by intent, so the treasury.payment.succeeded event granting the same purchase changes nothing. 202 with status pending while the payment is still open.
+// @Tags Credits
+// @Produce json
+// @Security BearerAuth
+// @Param intent_id path string true "Treasury payment intent id returned by the purchase"
+// @Success 200 {object} map[string]any
+// @Success 202 {object} map[string]any
+// @Router /credits/purchases/{intent_id}/confirm [post]
+func (h *CreditsHandler) ConfirmPurchase(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := h.tenant(w, r)
+	if !ok {
+		return
+	}
+	intentID, err := uuid.Parse(chi.URLParam(r, "intent_id"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid intent id"})
+		return
+	}
+	if err := h.svc.FulfilIntent(r.Context(), tenantID, intentID); err != nil {
+		if !errors.Is(err, subscriptions.ErrIntentNotSettled) {
+			h.log.Warn("credit purchase confirm failed", zap.String("tenant_id", tenantID.String()),
+				zap.String("intent_id", intentID.String()), zap.Error(err))
+		}
+		writeConfirmError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "granted", "intent_id": intentID.String()})
+}
+
+// writeConfirmError answers a confirm that granted nothing: 202 pending while the payment can still
+// go through (the page asks again), 409 for an intent that will never grant (failed, another kind
+// of payment, paid short).
+func writeConfirmError(w http.ResponseWriter, err error) {
+	if errors.Is(err, subscriptions.ErrIntentNotSettled) {
+		writeJSON(w, http.StatusAccepted, map[string]string{"status": "pending"})
+		return
+	}
+	writeJSON(w, http.StatusConflict, map[string]string{"status": "refused", "error": "this payment did not buy credits"})
 }
 
 type creditMixPurchaseRequest struct {

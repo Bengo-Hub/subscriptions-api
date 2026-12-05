@@ -3,6 +3,7 @@ package subscriptions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -99,6 +100,20 @@ func (s *Service) GetPaymentIntent(ctx context.Context, tenantID, intentID uuid.
 	return out, nil
 }
 
+// ErrIntentNotSettled is a purchase intent that may still be paid: the payer has not finished, or
+// the gateway has not reported yet. A caller confirming a purchase asks again later; a failed,
+// cancelled or refunded intent is a plain error and is never retried.
+var ErrIntentNotSettled = errors.New("payment not settled yet")
+
+// IntentStillOpen reports whether a Treasury intent status can still turn into "succeeded".
+func IntentStillOpen(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "failed", "cancelled", "canceled", "expired", "refunded", "partially_refunded", "refund_pending":
+		return false
+	}
+	return true
+}
+
 // SettledPurchase is a Treasury payment intent that paid for a platform purchase.
 type SettledPurchase struct {
 	Amount   float64
@@ -131,6 +146,9 @@ func (s *Service) GetSettledPurchase(ctx context.Context, tenantID, intentID uui
 		return SettledPurchase{}, fmt.Errorf("payment intent %s is a %q payment, not %q", intentID, intent.ReferenceType, refType)
 	}
 	if intent.Status != "succeeded" {
+		if IntentStillOpen(intent.Status) {
+			return SettledPurchase{}, fmt.Errorf("%w: payment intent %s is %q", ErrIntentNotSettled, intentID, intent.Status)
+		}
 		return SettledPurchase{}, fmt.Errorf("payment intent %s is %q, not paid", intentID, intent.Status)
 	}
 	// Treasury sends the amount as a decimal string ("500"), which json.Number accepts.

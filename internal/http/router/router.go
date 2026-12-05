@@ -281,6 +281,7 @@ func New(
 				r.Post("/credits/purchase-mix", creditsHandler.PurchaseMix)
 				r.Get("/credits/{service}/transactions", creditsHandler.Transactions)
 				r.Post("/credits/{service}/purchase", creditsHandler.Purchase)
+				r.Post("/credits/purchases/{intent_id}/confirm", creditsHandler.ConfirmPurchase)
 				r.Post("/credits/{service}/auto-renew", creditsHandler.SetAutoRenew)
 				r.Get("/credits/{service}/auto-topup", creditsHandler.GetAutoTopup)
 				r.Put("/credits/{service}/auto-topup", creditsHandler.SetAutoTopup)

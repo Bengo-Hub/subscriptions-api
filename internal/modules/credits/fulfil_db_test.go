@@ -2,6 +2,7 @@ package credits
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -52,6 +53,18 @@ func TestFulfilIntentGrantsOnlyForAPaidCreditPurchase(t *testing.T) {
 	}
 	if got := f.bal(t, "sms"); got != 0 {
 		t.Fatalf("refused intents granted %d SMS", got)
+	}
+
+	// The page confirming a purchase asks again only while the payment is open.
+	open := uuid.New()
+	intents[open.String()] = `{"reference_type":"credit_purchase","status":"pending","amount":"100",` + meta + `}`
+	if err := f.svc.FulfilIntent(ctx, f.tenantID, open); !errors.Is(err, subscriptions.ErrIntentNotSettled) {
+		t.Errorf("an open payment: got %v, want ErrIntentNotSettled", err)
+	}
+	closed := uuid.New()
+	intents[closed.String()] = `{"reference_type":"credit_purchase","status":"failed","amount":"100",` + meta + `}`
+	if err := f.svc.FulfilIntent(ctx, f.tenantID, closed); err == nil || errors.Is(err, subscriptions.ErrIntentNotSettled) {
+		t.Errorf("a failed payment: got %v, want a final refusal", err)
 	}
 
 	paid := uuid.New()
