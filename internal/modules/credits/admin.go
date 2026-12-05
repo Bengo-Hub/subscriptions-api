@@ -254,10 +254,12 @@ ovg AS (
 	GROUP BY tenant_id
 ),
 usage AS (
+	-- Spends are negative rows and refunds positive, so a refund takes its units back off the
+	-- month's use (2026-12-05: a refunded spend read as two units used while the balance was whole).
 	SELECT tenant_id,
 		GREATEST(0,
 			COALESCE(SUM(-tokens) FILTER (WHERE action IN ('deduction', 'overage') AND created_at >= $5::timestamptz), 0)
-			+ COALESCE(SUM(tokens) FILTER (WHERE action = 'refund' AND created_at >= $5::timestamptz), 0)
+			- COALESCE(SUM(tokens) FILTER (WHERE action = 'refund' AND created_at >= $5::timestamptz), 0)
 		)::bigint AS used,
 		MAX(created_at) FILTER (WHERE action IN ('deduction', 'overage', 'topup')) AS last_at
 	FROM api_token_transactions
@@ -366,7 +368,7 @@ SELECT
 		WHERE service_tag = $1::text AND action = 'topup' AND created_at >= $5::timestamptz), 0)::bigint,
 	GREATEST(0, COALESCE((SELECT SUM(-tokens) FROM api_token_transactions
 		WHERE service_tag IN ($1::text, $2::text) AND action IN ('deduction', 'overage') AND created_at >= $5::timestamptz), 0)
-		+ COALESCE((SELECT SUM(tokens) FROM api_token_transactions
+		- COALESCE((SELECT SUM(tokens) FROM api_token_transactions
 		WHERE service_tag IN ($1::text, $2::text) AND action = 'refund' AND created_at >= $5::timestamptz), 0))::bigint,
 	COALESCE((SELECT SUM(tokens * unit_cost_kes) FROM api_token_transactions
 		WHERE service_tag = $1::text AND action = 'topup' AND unit_cost_kes IS NOT NULL AND created_at >= $5::timestamptz), 0)::float8,

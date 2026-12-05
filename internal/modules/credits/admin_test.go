@@ -276,3 +276,33 @@ func TestAdminListOverviewAndSettings(t *testing.T) {
 		t.Fatal("negative cap accepted")
 	}
 }
+
+// A refunded spend is not use: the month's units used is spends minus refunds (Postgres-backed,
+// skipped unless TEST_DATABASE_URL is set). 2026-12-05: a charged then refunded report read as
+// two credits used while the balance was whole.
+func TestAdminUsageTakesRefundsOff(t *testing.T) {
+	f := newFixture(t, map[string]any{})
+	ctx := context.Background()
+	f.grant(t, "ai_credits", KindBundle, "bundle_60", "ai1", 1)
+	f.spend(t, "ai_credits", 3, "kept")
+	f.spend(t, "ai_credits", 2, "refunded")
+	if _, err := f.svc.Refund(ctx, f.tenantID, "ai_credits", "refunded", "refunded:refund"); err != nil {
+		t.Fatal(err)
+	}
+	page, err := f.svc.ListTenants(ctx, AdminListParams{Service: "ai_credits"})
+	if err != nil || len(page.Data) != 1 {
+		t.Fatalf("ai tenants: %+v %v", page, err)
+	}
+	if r := page.Data[0]; r.UnitsUsedMonth != 3 || r.BundleBalance != 57 {
+		t.Fatalf("used %d with balance %d, want 3 used and 57 left", r.UnitsUsedMonth, r.BundleBalance)
+	}
+	ov, err := f.svc.Overview(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range ov.Services {
+		if s.Service == "ai_credits" && s.UnitsConsumedMonth != 3 {
+			t.Fatalf("overview consumed %d, want 3", s.UnitsConsumedMonth)
+		}
+	}
+}
