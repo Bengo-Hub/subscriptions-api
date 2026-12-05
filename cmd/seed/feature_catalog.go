@@ -454,6 +454,8 @@ var featureCatalog = mergeSharedCodes(func() []catalogEntry {
 			described("Plan a short series of teaser posts that build up to a launch or offer, each one ready to make in the Studio."),
 		feat("marketflow_ai_pictures", marketflow, "AI Studio", "Make Pictures with AI").
 			described("Make new pictures of your product or service with AI for your posts and posters."),
+		feat("marketflow_upload_posting", marketflow, "AI Studio", "Post Your Own Uploads").
+			described("Post a video or poster you made yourself with the same captions, hashtags and best times as a Studio ad, at no AI credit cost. Without it each platform costs AI credits."),
 
 		// ─── TruLoad (Weighbridge) ────────────────────────────────────────────
 		feat("commercial_weighing", truload, "Weighbridge", "Commercial Weighing"),

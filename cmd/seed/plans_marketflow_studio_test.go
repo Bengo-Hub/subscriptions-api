@@ -7,10 +7,10 @@ import (
 
 // The Studio tools per MarketFlow tier and the monthly remix allowance (owner, 2026-12-03).
 func TestMarketflowStudioToolsAndRemixLimit(t *testing.T) {
-	all := []string{"marketflow_ad_remix", "marketflow_ad_tactics", "marketflow_ai_pictures", "marketflow_teaser_series"}
+	all := []string{"marketflow_ad_remix", "marketflow_ad_tactics", "marketflow_ai_pictures", "marketflow_teaser_series", "marketflow_upload_posting"}
 	want := map[int][]string{
 		1: {"marketflow_ad_remix"},
-		2: {"marketflow_ad_remix", "marketflow_ad_tactics", "marketflow_ai_pictures"},
+		2: {"marketflow_ad_remix", "marketflow_ad_tactics", "marketflow_ai_pictures", "marketflow_upload_posting"},
 		3: all,
 		4: all,
 		5: all,
@@ -38,6 +38,10 @@ func TestMarketflowStudioToolsAndRemixLimit(t *testing.T) {
 	// Commerce plans carry MarketFlow Starter: remix with 3 a month.
 	if !slices.Contains(marketflowStarterFeatures(), "marketflow_ad_remix") {
 		t.Error("Starter is missing marketflow_ad_remix")
+	}
+	// Starter pays AI credits for each platform it posts an upload to (owner, 2026-12-05).
+	if slices.Contains(marketflowStarterFeatures(), "marketflow_upload_posting") {
+		t.Error("Starter must not include marketflow_upload_posting")
 	}
 	if l := withMarketflowStarterLimits(map[string]any{}); l["ad_remix_monthly"] != 3 {
 		t.Errorf("Starter remix limit in a commerce plan = %v", l["ad_remix_monthly"])

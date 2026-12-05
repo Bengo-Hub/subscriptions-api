@@ -122,6 +122,9 @@ func marketflowStudioFeatures(tier int) []string {
 	f := []string{"marketflow_ad_remix"}
 	if tier >= 2 {
 		f = append(f, "marketflow_ad_tactics", "marketflow_ai_pictures")
+		// Posting the owner's own uploaded video or poster is free from Lite up; Starter pays AI
+		// credits for each platform (owner, 2026-12-05; marketflow-api publishing.upload_post).
+		f = append(f, "marketflow_upload_posting")
 	}
 	if tier >= 3 {
 		f = append(f, "marketflow_teaser_series")
