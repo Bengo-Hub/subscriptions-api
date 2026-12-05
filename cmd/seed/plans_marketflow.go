@@ -117,7 +117,8 @@ func marketflowPlanFeatures(tier int) []string {
 
 // marketflowStudioFeatures are the Studio tools by tier (owner, 2026-12-03): remixing an ad on
 // every tier (how many a month is ad_remix_monthly), ad tactics and AI pictures from Lite, the
-// teaser series from Growth. AI help in the Studio keeps sharing chat_turns_daily.
+// teaser series, story series and story ideas from Growth (owner, 2026-12-05). AI help in the
+// Studio keeps sharing chat_turns_daily.
 func marketflowStudioFeatures(tier int) []string {
 	f := []string{"marketflow_ad_remix"}
 	if tier >= 2 {
@@ -127,7 +128,7 @@ func marketflowStudioFeatures(tier int) []string {
 		f = append(f, "marketflow_upload_posting")
 	}
 	if tier >= 3 {
-		f = append(f, "marketflow_teaser_series")
+		f = append(f, "marketflow_teaser_series", "marketflow_story_series", "marketflow_story_ideas")
 	}
 	return f
 }
@@ -234,6 +235,9 @@ func marketflowPlanLimits(tier int) map[string]any {
 		limits[k] = v
 	}
 	limits["ad_remix_monthly"] = marketflowAdRemixLimit(tier)
+	if n := marketflowStoryEpisodesLimit(tier); n != 0 {
+		limits["story_episodes_monthly"] = n
+	}
 	limits["today_prompts_daily"] = marketflowTodayPromptsLimit(tier)
 	return limits
 }
@@ -342,3 +346,19 @@ func seedMarketflowPlans(ctx context.Context, tx *ent.Tx) error {
 // retiredMarketflowCodes are the pre-2026-09-11 MarketFlow codes that stay retired (their
 // _YEARLY rows are caught by the suffix rule); STARTER and GROWTH are reused by the new family.
 var retiredMarketflowCodes = map[string]bool{"MARKETFLOW_PROFESSIONAL": true}
+
+// marketflowStoryEpisodes is story_episodes_monthly per tier (owner, 2026-12-05): none below
+// Growth (no story series), Growth 8, Pro 30, Business unlimited (-1).
+var marketflowStoryEpisodes = map[int]int{3: 8, 4: 30, 5: -1}
+
+// marketflowStoryEpisodesLimit is story_episodes_monthly for a tier; 0 means the tier has no story
+// series (the limit is left out), and tiers past Business are unlimited.
+func marketflowStoryEpisodesLimit(tier int) int {
+	if n, ok := marketflowStoryEpisodes[tier]; ok {
+		return n
+	}
+	if tier > 5 {
+		return -1
+	}
+	return 0
+}

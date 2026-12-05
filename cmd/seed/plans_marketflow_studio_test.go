@@ -7,7 +7,8 @@ import (
 
 // The Studio tools per MarketFlow tier and the monthly remix allowance (owner, 2026-12-03).
 func TestMarketflowStudioToolsAndRemixLimit(t *testing.T) {
-	all := []string{"marketflow_ad_remix", "marketflow_ad_tactics", "marketflow_ai_pictures", "marketflow_teaser_series", "marketflow_upload_posting"}
+	all := []string{"marketflow_ad_remix", "marketflow_ad_tactics", "marketflow_ai_pictures", "marketflow_teaser_series", "marketflow_upload_posting",
+		"marketflow_story_series", "marketflow_story_ideas"}
 	want := map[int][]string{
 		1: {"marketflow_ad_remix"},
 		2: {"marketflow_ad_remix", "marketflow_ad_tactics", "marketflow_ai_pictures", "marketflow_upload_posting"},
@@ -55,5 +56,26 @@ func TestMarketflowStudioToolsAndRemixLimit(t *testing.T) {
 	}
 	if l := psAutopilotLimits(3); l["ad_remix_monthly"] != -1 {
 		t.Errorf("PowerSuite tier 3 remix = %v", l["ad_remix_monthly"])
+	}
+}
+
+// Story series and story ideas are Growth and up, with 8, 30 and unlimited episodes a month
+// (owner, 2026-12-05); tiers without them carry no episode limit.
+func TestMarketflowStoryEpisodes(t *testing.T) {
+	want := map[int]any{1: nil, 2: nil, 3: 8, 4: 30, 5: -1}
+	for tier, n := range want {
+		got, ok := marketflowPlanLimits(tier)["story_episodes_monthly"]
+		if (n == nil && ok) || (n != nil && got != n) {
+			t.Errorf("tier %d story_episodes_monthly = %v (set %v), want %v", tier, got, ok, n)
+		}
+	}
+	if !isInCatalog("story_episodes_monthly") {
+		t.Error("story_episodes_monthly is not in the catalog")
+	}
+	if s, ok := limitServiceTag("story_episodes_monthly"); !ok || s != "marketflow" {
+		t.Errorf("story_episodes_monthly tag = %q %v", s, ok)
+	}
+	if l := psAutopilotLimits(2); l["story_episodes_monthly"] != 8 {
+		t.Errorf("PowerSuite tier 2 story episodes = %v", l["story_episodes_monthly"])
 	}
 }

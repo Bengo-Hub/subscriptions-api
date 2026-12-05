@@ -214,6 +214,9 @@ func psAutopilotLimits(tier int) map[string]any {
 		out["max_autopilot_agents"] = n
 	}
 	out["ad_remix_monthly"] = marketflowAdRemixLimit(mf)
+	if n := marketflowStoryEpisodesLimit(mf); n != 0 {
+		out["story_episodes_monthly"] = n
+	}
 	return out
 }
 

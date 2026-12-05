@@ -390,6 +390,8 @@ Plan codes: `MARKETFLOW_STUDIO_STARTER`, `MARKETFLOW_STUDIO_GROWTH`, `MARKETFLOW
 | `ai_video_cinematic_premium` (Standard models) | | | yes |
 | `custom_avatar` | | | yes |
 | `marketflow_autopilot` | yes | yes | yes |
+| `marketflow_story_series` (episodic drama ads with recurring characters, 2026-12-05; `story_episodes_monthly`: Growth 8, Pro 30, Business unlimited) | | yes | yes |
+| `marketflow_story_ideas` (ready-made story series ideas, 2026-12-05) | | yes | yes |
 
 ### Limits
 

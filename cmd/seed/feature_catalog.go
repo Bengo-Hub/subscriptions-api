@@ -452,6 +452,13 @@ var featureCatalog = mergeSharedCodes(func() []catalogEntry {
 			described("Pick a proven ad tactic (problem and fix, before and after, a customer's story and more) for a video or poster."),
 		feat("marketflow_teaser_series", marketflow, "AI Studio", "Teaser Series").
 			described("Plan a short series of teaser posts that build up to a launch or offer, each one ready to make in the Studio."),
+		// Story series (owner, 2026-12-05): episodic mini-drama ads with recurring characters, Growth and up.
+		feat("marketflow_story_series", marketflow, "AI Studio", "Story Series").
+			described("Make a short series of drama-style video ads with the same characters in every episode, each one ending on a cliffhanger. How many episodes a month is story_episodes_monthly."),
+		lim("story_episodes_monthly", marketflow, "Limits", "Story Episodes", "/ month").
+			described("How many story series episodes you can make each month. -1 is unlimited."),
+		feat("marketflow_story_ideas", marketflow, "AI Studio", "Story Ideas Made for You").
+			described("Ready-made story series ideas for your business, written by your marketing team from your brand and market; one tap fills in the whole series."),
 		feat("marketflow_ai_pictures", marketflow, "AI Studio", "Make Pictures with AI").
 			described("Make new pictures of your product or service with AI for your posts and posters."),
 		feat("marketflow_upload_posting", marketflow, "AI Studio", "Post Your Own Uploads").
