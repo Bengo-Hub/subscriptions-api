@@ -122,7 +122,7 @@ func (h *CreditsHandler) Refund(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *CreditsHandler) tenant(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
-	id, err := uuid.Parse(resolveTenantID(r))
+	id, err := uuid.Parse(resolveOwnTenantID(r))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "tenant_id required"})
 		return uuid.Nil, false

@@ -35,3 +35,14 @@ func resolveTenantID(r *http.Request) string {
 	// (audit 2026-12-02).
 	return httpware.GetTenantID(ctx)
 }
+
+// resolveOwnTenantID is resolveTenantID for the endpoints that are always about one business (its
+// credits, its usage): a platform owner who selected no tenant gets their own (owner, 2026-12-05:
+// MarketFlow's header credits ring and usage card answered 400 "tenant_id required" for the
+// platform team). Platform-wide endpoints keep using resolveTenantID, where "" means all tenants.
+func resolveOwnTenantID(r *http.Request) string {
+	if id := resolveTenantID(r); id != "" {
+		return id
+	}
+	return httpware.GetTenantID(r.Context())
+}

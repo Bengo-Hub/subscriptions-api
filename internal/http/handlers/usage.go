@@ -303,7 +303,7 @@ type metricResult struct {
 // @Router /usage [get]
 func (h *UsageHandler) GetUsageSummary(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	tenantIDStr := resolveTenantID(r)
+	tenantIDStr := resolveOwnTenantID(r)
 	if tenantIDStr == "" {
 		http.Error(w, `{"error":"tenant_id required"}`, http.StatusBadRequest)
 		return
@@ -463,7 +463,7 @@ func (h *UsageHandler) GetUsageSummary(w http.ResponseWriter, r *http.Request) {
 // @Router /usage/summary [get]
 func (h *UsageHandler) GetUsageDashboard(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	tenantIDStr := resolveTenantID(r)
+	tenantIDStr := resolveOwnTenantID(r)
 	if tenantIDStr == "" {
 		http.Error(w, `{"error":"tenant_id required"}`, http.StatusBadRequest)
 		return
@@ -717,7 +717,7 @@ func (h *UsageHandler) pendingOverageTotal(ctx context.Context, tenantID uuid.UU
 // The service UI banner calls this endpoint to decide whether to show a usage warning.
 func (h *UsageHandler) GetAlerts(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	tenantIDStr := resolveTenantID(r)
+	tenantIDStr := resolveOwnTenantID(r)
 	if tenantIDStr == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "tenant_id required"})
 		return
