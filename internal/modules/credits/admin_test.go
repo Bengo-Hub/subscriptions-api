@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -304,5 +306,91 @@ func TestAdminUsageTakesRefundsOff(t *testing.T) {
 		if s.Service == "ai_credits" && s.UnitsConsumedMonth != 3 {
 			t.Fatalf("overview consumed %d, want 3", s.UnitsConsumedMonth)
 		}
+	}
+}
+
+// The tenant list, the overview and the tenant snapshot read the month's use from one SQL
+// definition, so the three can never drift apart again.
+func TestPeriodUseIsOneDefinition(t *testing.T) {
+	list := periodUsed("$5::timestamptz")
+	if !strings.Contains(adminListSQL, list) || !strings.Contains(adminOverviewSQL, list) {
+		t.Fatal("admin list and overview must use periodUsed")
+	}
+	if !strings.Contains(tenantPeriodSQL, periodUsed("$4::timestamptz")) || !strings.Contains(tenantPeriodSQL, periodAdded("$4::timestamptz")) {
+		t.Fatal("tenant snapshot must use periodUsed and periodAdded")
+	}
+	if strings.Contains(periodAdded("$1"), "'refund'") {
+		t.Fatal("a refund comes off the use, it is not added")
+	}
+}
+
+// The tenant's AI credits snapshot carries the same month's use as the admin row, with refunds
+// taken off, and what came in this month (Postgres-backed, skipped unless TEST_DATABASE_URL is set).
+func TestSnapshotPeriodMatchesAdminRow(t *testing.T) {
+	f := newFixture(t, map[string]any{})
+	ctx := context.Background()
+	ai, _ := billing.LookupMeteredService("ai_credits")
+	f.grant(t, "ai_credits", KindBundle, "bundle_60", "ai1", 1)
+	f.spend(t, "ai_credits", 3, "kept")
+	f.spend(t, "ai_credits", 2, "refunded")
+	if _, err := f.svc.Refund(ctx, f.tenantID, "ai_credits", "refunded", "refunded:refund"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.svc.AdminGrant(ctx, f.tenantID, "ai_credits", 5, "goodwill", "gw1"); err != nil {
+		t.Fatal(err)
+	}
+
+	snap, err := f.svc.Snapshot(ctx, f.tenantID, ai)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := f.svc.ListTenants(ctx, AdminListParams{Service: "ai_credits"})
+	if err != nil || len(page.Data) != 1 {
+		t.Fatalf("ai tenants: %+v %v", page, err)
+	}
+	if snap.UsedThisPeriod != 3 || snap.UsedThisPeriod != page.Data[0].UnitsUsedMonth {
+		t.Fatalf("snapshot used %d, admin used %d, want 3 for both", snap.UsedThisPeriod, page.Data[0].UnitsUsedMonth)
+	}
+	if snap.AddedThisPeriod != 65 {
+		t.Fatalf("added %d, want 65 (a 60 bundle and a 5 credit grant)", snap.AddedThisPeriod)
+	}
+	if !snap.PeriodStart.Equal(monthStart(time.Now())) {
+		t.Fatalf("period start %v", snap.PeriodStart)
+	}
+
+	// A new month starts from nothing.
+	next, err := f.svc.TenantPeriodUse(ctx, f.tenantID, ai, time.Now().AddDate(0, 1, 0))
+	if err != nil || next.Used != 0 || next.Added != 0 {
+		t.Fatalf("next month: %+v %v", next, err)
+	}
+}
+
+// Credit history pages with limit and offset, newest first, with no row repeated across pages
+// (Postgres-backed, skipped unless TEST_DATABASE_URL is set).
+func TestServiceTransactionsPaging(t *testing.T) {
+	f := newFixture(t, map[string]any{})
+	ctx := context.Background()
+	ai, _ := billing.LookupMeteredService("ai_credits")
+	f.grant(t, "ai_credits", KindBundle, "bundle_60", "ai1", 1)
+	for i := 0; i < 12; i++ {
+		f.spend(t, "ai_credits", 1, "s"+strconv.Itoa(i))
+	}
+	first, total, err := f.svc.Wallets().ListServiceTransactions(ctx, f.tenantID, ai.BundleTag, ai.QuotaTag, 10, 0)
+	if err != nil || len(first) != 10 || total != 13 {
+		t.Fatalf("first page: %d rows total %d err %v", len(first), total, err)
+	}
+	second, _, err := f.svc.Wallets().ListServiceTransactions(ctx, f.tenantID, ai.BundleTag, ai.QuotaTag, 10, 10)
+	if err != nil || len(second) != 3 {
+		t.Fatalf("second page: %d rows err %v", len(second), err)
+	}
+	seen := map[string]bool{}
+	for _, e := range append(first, second...) {
+		if seen[e.ID] {
+			t.Fatalf("row %s on two pages", e.ID)
+		}
+		seen[e.ID] = true
+	}
+	if _, _, err := f.svc.Wallets().ListServiceTransactions(ctx, f.tenantID, ai.BundleTag, ai.QuotaTag, 10, -3); err != nil {
+		t.Fatalf("a negative offset reads from the start: %v", err)
 	}
 }

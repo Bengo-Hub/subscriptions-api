@@ -41,6 +41,12 @@ type ServiceSnapshot struct {
 	// AutoTopup is the tenant's auto top-up setting, present once the service is activated and it
 	// sells bundles.
 	AutoTopup *AutoTopup `json:"auto_topup,omitempty"`
+	// PeriodStart, UsedThisPeriod and AddedThisPeriod are the current UTC month read by the same
+	// ledger sums as the admin "used this month" column (TenantPeriodUse): used is spends minus
+	// refunds, added is purchases, grants and positive adjustments.
+	PeriodStart     time.Time `json:"period_start"`
+	UsedThisPeriod  int64     `json:"used_this_period"`
+	AddedThisPeriod int64     `json:"added_this_period"`
 }
 
 // CatalogEntry is the public price list of one credit service.
@@ -144,6 +150,11 @@ func (s *Service) Snapshot(ctx context.Context, tenantID uuid.UUID, spec billing
 		}
 		snap.OverageKES = kes
 	}
+	period, err := s.TenantPeriodUse(ctx, tenantID, spec, time.Now())
+	if err != nil {
+		return ServiceSnapshot{}, err
+	}
+	snap.PeriodStart, snap.UsedThisPeriod, snap.AddedThisPeriod = period.Start, period.Used, period.Added
 	return snap, nil
 }
 

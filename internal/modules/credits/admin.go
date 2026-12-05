@@ -89,6 +89,54 @@ func monthStart(now time.Time) time.Time {
 	return time.Date(n.Year(), n.Month(), 1, 0, 0, 0, 0, time.UTC)
 }
 
+// periodUsed is the one definition of a period's net use over api_token_transactions, read by
+// the admin list, the admin overview and the tenant snapshot so all three show the same number.
+// Spends are negative rows and refunds positive, so a refund takes its units back off the use
+// (2026-12-05: a refunded spend read as two units used while the balance was whole). start is
+// the SQL placeholder of the period start.
+func periodUsed(start string) string {
+	return `GREATEST(0,
+			COALESCE(SUM(-tokens) FILTER (WHERE action IN ('deduction', 'overage') AND created_at >= ` + start + `), 0)
+			- COALESCE(SUM(tokens) FILTER (WHERE action = 'refund' AND created_at >= ` + start + `), 0)
+		)::bigint`
+}
+
+// periodAdded is what came in during the period: bought units, grants (plan allowance raises,
+// referral rewards) and positive adjustments (operator grants, allowance resets). A refund is
+// not counted here because periodUsed already takes it off the use.
+func periodAdded(start string) string {
+	return `COALESCE(SUM(tokens) FILTER (WHERE created_at >= ` + start + ` AND (action IN ('topup', 'grant')
+			OR (action = 'adjustment' AND tokens > 0))), 0)::bigint`
+}
+
+// tenantPeriodSQL parameters: $1 bundle tag, $2 quota tag, $3 tenant, $4 period start.
+var tenantPeriodSQL = `
+SELECT ` + periodUsed("$4::timestamptz") + `, ` + periodAdded("$4::timestamptz") + `
+FROM api_token_transactions
+WHERE service_tag IN ($1::text, $2::text) AND tenant_id = $3::uuid AND created_at >= $4::timestamptz`
+
+// PeriodUse is one tenant's use of a credit service since the start of the current UTC month,
+// the same window and sums as the admin "used this month" column.
+type PeriodUse struct {
+	Start time.Time
+	Used  int64
+	Added int64
+}
+
+// TenantPeriodUse reads PeriodUse for one tenant and service.
+func (s *Service) TenantPeriodUse(ctx context.Context, tenantID uuid.UUID, spec billing.MeteredService, now time.Time) (PeriodUse, error) {
+	out := PeriodUse{Start: monthStart(now)}
+	db := s.wallets.DB()
+	if db == nil {
+		return out, errors.New("credit ledger database not configured")
+	}
+	err := db.QueryRowContext(ctx, tenantPeriodSQL, spec.BundleTag, spec.QuotaTag, tenantID, out.Start).Scan(&out.Used, &out.Added)
+	if err != nil {
+		return out, fmt.Errorf("credit period use %s: %w", spec.Code, err)
+	}
+	return out, nil
+}
+
 // adminSpec resolves a service code to a tenant-purchasable credit service.
 func adminSpec(code string) (billing.MeteredService, error) {
 	spec, ok := billing.LookupMeteredService(code)
@@ -221,7 +269,7 @@ func (s *Service) ListTenants(ctx context.Context, params AdminListParams) (Admi
 // metric, $5 month start, $6 cap KES, $7 unit price KES, $8 ILIKE pattern, $9 status filter,
 // $10 limit, $11 offset, $12 comma separated exempt slugs. An empty tag, code or metric matches
 // nothing, which is how services without a quota wallet or activation product fall out.
-const adminListSQL = `
+var adminListSQL = `
 WITH scope AS (
 	SELECT tenant_id FROM api_token_wallets WHERE service_tag IN ($1::text, $2::text)
 	UNION
@@ -254,13 +302,8 @@ ovg AS (
 	GROUP BY tenant_id
 ),
 usage AS (
-	-- Spends are negative rows and refunds positive, so a refund takes its units back off the
-	-- month's use (2026-12-05: a refunded spend read as two units used while the balance was whole).
 	SELECT tenant_id,
-		GREATEST(0,
-			COALESCE(SUM(-tokens) FILTER (WHERE action IN ('deduction', 'overage') AND created_at >= $5::timestamptz), 0)
-			- COALESCE(SUM(tokens) FILTER (WHERE action = 'refund' AND created_at >= $5::timestamptz), 0)
-		)::bigint AS used,
+		` + periodUsed("$5::timestamptz") + ` AS used,
 		MAX(created_at) FILTER (WHERE action IN ('deduction', 'overage', 'topup')) AS last_at
 	FROM api_token_transactions
 	WHERE service_tag IN ($1::text, $2::text) AND tenant_id IN (SELECT id FROM cand)
@@ -355,7 +398,7 @@ func (s *Service) Overview(ctx context.Context) (AdminOverview, error) {
 }
 
 // adminOverviewSQL shares its parameter numbering with adminListSQL ($1 to $7).
-const adminOverviewSQL = `
+var adminOverviewSQL = `
 SELECT
 	CASE WHEN $3::text <> '' THEN
 		(SELECT count(DISTINCT ts.tenant_id) FROM product_subscriptions ps
@@ -366,10 +409,8 @@ SELECT
 	END::bigint,
 	COALESCE((SELECT SUM(tokens) FROM api_token_transactions
 		WHERE service_tag = $1::text AND action = 'topup' AND created_at >= $5::timestamptz), 0)::bigint,
-	GREATEST(0, COALESCE((SELECT SUM(-tokens) FROM api_token_transactions
-		WHERE service_tag IN ($1::text, $2::text) AND action IN ('deduction', 'overage') AND created_at >= $5::timestamptz), 0)
-		- COALESCE((SELECT SUM(tokens) FROM api_token_transactions
-		WHERE service_tag IN ($1::text, $2::text) AND action = 'refund' AND created_at >= $5::timestamptz), 0))::bigint,
+	(SELECT ` + periodUsed("$5::timestamptz") + ` FROM api_token_transactions
+		WHERE service_tag IN ($1::text, $2::text) AND created_at >= $5::timestamptz),
 	COALESCE((SELECT SUM(tokens * unit_cost_kes) FROM api_token_transactions
 		WHERE service_tag = $1::text AND action = 'topup' AND unit_cost_kes IS NOT NULL AND created_at >= $5::timestamptz), 0)::float8,
 	COALESCE((SELECT SUM((metadata ->> 'kes')::float8) FROM api_token_transactions

@@ -230,7 +230,11 @@ func (s *TokenWalletService) ListServiceTransactions(ctx context.Context, tenant
 	}
 	q := s.orm.ApiTokenTransaction.Query().
 		Where(apitokentransaction.TenantIDEQ(tenantID), apitokentransaction.ServiceTagIn(tags...)).
-		Order(ent.Desc(apitokentransaction.FieldCreatedAt))
+		// The id breaks ties so offset paging never repeats or skips rows written in the same instant.
+		Order(ent.Desc(apitokentransaction.FieldCreatedAt), ent.Desc(apitokentransaction.FieldID))
+	if offset < 0 {
+		offset = 0
+	}
 
 	total, err := q.Count(ctx)
 	if err != nil {
