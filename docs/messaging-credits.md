@@ -86,6 +86,28 @@ retried send applies once. The code is `internal/modules/billing/credit_ledger.g
 Ledger actions: `topup` (paid bundle), `grant`, `deduction`, `overage` (a unit sent beyond quota and bundle, the
 balance does not move), `refund`, `adjustment` (quota resets, admin grants, migration).
 
+### Owed AI credits (decision 267, 2026-12-06)
+
+The owner's short balance rule: when finished work (a MarketFlow render's cost floor top-up after a backup provider or a
+redo clip) costs more credits than the tenant has left, the balance goes to 0, the rest is recorded as owed and the work
+is still delivered. Only a service marked `Owable` in the registry takes part (AI credits), and only a spend that asks
+for it with `allow_owed` on `POST /s2s/credits/ai_credits/consume`. marketflow-ai sends it from its one post-render
+charge; a quote or the start of work never does, so those still refuse a short balance.
+
+I used the existing ledger instead of a new table or column:
+
+* The owed part of a spend is an `overage` row on the AI bundle wallet, tokens `-n`, metadata `owed_delta: n`, key
+  `<spend key>|owed`. It counts in the month's use like any other spend. The answer's `owed` field is `n`.
+* Any later credit to either AI wallet (a paid bundle, a grant, an admin grant or the monthly allowance reset) pays
+  what is owed first in the same transaction: an `adjustment` row, ref type `owed_settled`, tokens `-n`,
+  metadata `owed_delta: -n`, key `<credit key>|owed`. A replayed credit settles nothing twice.
+* Refunding the spend forgives what is still owed and returns to the bundle any part a purchase already settled.
+* The owed balance is the sum of `owed_delta` over the tenant's AI wallets: `owed_units` on the AI credits entry of
+  `GET /api/v1/credits` (`TokenWalletService.OwedUnits`). Crediting an owable wallet locks both of its wallets, so a
+  spend, a purchase and an allowance reset never count the same owed units twice.
+
+Code: `internal/modules/billing/credit_owed.go`; tests in `credit_owed_db_test.go`.
+
 ## Interfaces
 
 Service to service, with the internal service key:
@@ -188,6 +210,29 @@ tier's units, zero once it lapses, the plan's `ai_credits_monthly`). The shared 
 number of replicas change nothing after the first.
 
 The daily overage job sums usage events in SQL and no longer applies to SMS or WhatsApp. Those run on the ledger.
+
+### Purchase reconcile (2026-12-06)
+
+A paid purchase is granted by the `treasury.payment.succeeded` consumer, or at once by
+`POST /api/v1/credits/purchases/{intent_id}/confirm` from the page that took the payment. Before this, a grant that
+failed on every JetStream delivery waited for someone to grant it by hand. Now the consumer queues every failed grant
+for `jobs.StartPurchaseReconcileJob`:
+
+* The queue is the tenant subscription's metadata key `credit_purchase_reconcile`, one entry per intent with its
+  status, attempts, next attempt time and last error. Every change is one jsonb statement, so the consumer and the job
+  never overwrite each other. Queueing an intent again keeps its first entry.
+* The job ticks every 10 minutes on every replica and `ClaimPeriod` lets one of them run. A run retries at most 50 due
+  purchases, oldest first, each with a 30 second budget, inside a 5 minute run budget.
+* Each purchase has its own backoff: 5 minutes doubling to a 6 hour cap with equal jitter (`platform/backoff`), 8
+  attempts in all (about a day and a half). Then it is marked `failed` and logged as an error for support.
+* The grant is `FulfilIntent`, keyed `intent:<id>`, so a purchase the confirm route or a late redelivery already granted
+  is simply cleared.
+* Platform settings in `service_configs` (no tenant): `credits.purchase_reconcile.max_attempts` (at most 50),
+  `credits.purchase_reconcile.retry_base_minutes` and `credits.purchase_reconcile.retry_cap_minutes`.
+* `GET /api/v1/credits` returns `purchase_issues`, and the MarketFlow billing page shows a notice while a purchase is
+  retrying or failed, telling the tenant not to pay again.
+
+Code: `internal/modules/credits/reconcile.go`; the give-up path is tested in `reconcile_test.go`.
 
 ## Moving old balances
 

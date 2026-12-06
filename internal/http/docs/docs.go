@@ -87,7 +87,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "overage_cap_kes is the most unpaid overage in KES a tenant can run up before SMS and WhatsApp sends pause. 0 means no cap, the maximum is 1,000,000, two decimal places at most. Takes effect immediately on the serving replica and within one minute on the others. low_balance_ratio (0.01 to 0.9) and low_balance_units (0 to 1,000,000) are the platform default low-balance alert lines every tenant inherits. Send any one or more fields.",
+                "description": "overage_cap_kes is the most unpaid overage in KES a tenant can run up before SMS and WhatsApp sends pause. 0 means no cap, the maximum is 1,000,000, two decimal places at most. Takes effect immediately on the serving replica and within one minute on the others. low_balance_ratio (0.01 to 0.9) and low_balance_units (0 to 1,000,000) are the platform default low-balance alert lines every tenant inherits. channels switches credit channels (sms, whatsapp, ai_credits) for every business; a channel that is off cannot be bought or used. SMS is off until set. Send any one or more fields.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2099,7 +2099,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Bundle units, plan allowance, owed overage against the cap, and what can be bought, for every credit service.",
+                "description": "Bundle units, plan allowance, owed overage against the cap, owed AI credits (owed_units, decision 267) and what can be bought, for every credit service; purchase_issues lists paid purchases whose grant is being retried or gave up.",
                 "produces": [
                     "application/json"
                 ],
@@ -2254,6 +2254,48 @@ const docTemplate = `{
                             "additionalProperties": {
                                 "type": "string"
                             }
+                        }
+                    }
+                }
+            }
+        },
+        "/credits/purchases/{intent_id}/confirm": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Called by the page that took the payment once Treasury reports it paid, so the units are in the balance before the page reloads it. Treasury is asked for the intent's status, so nothing is granted for an unpaid intent; the grant is keyed by intent, so the treasury.payment.succeeded event granting the same purchase changes nothing. 202 with status pending while the payment is still open.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Credits"
+                ],
+                "summary": "Grant a paid credit purchase now",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Treasury payment intent id returned by the purchase",
+                        "name": "intent_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
                         }
                     }
                 }
@@ -2469,7 +2511,7 @@ const docTemplate = `{
                 "tags": [
                     "Credits"
                 ],
-                "summary": "Bundle wallet history",
+                "summary": "Credit history of a service (bought units and the plan allowance)",
                 "parameters": [
                     {
                         "type": "string",
@@ -3092,7 +3134,7 @@ const docTemplate = `{
                         "ApiKeyAuth": []
                     }
                 ],
-                "description": "Spends units in order: a live legacy allowance, the bundle balance, then overage (SMS, or WhatsApp while a legacy tier runs) up to the platform cap. A WhatsApp send names its category service and spends only that wallet. Idempotent per key. Answers 200 with allowed=false and a reason when refused, so callers can tell a refusal from a failure (5xx) and never send free on a failure.",
+                "description": "Spends units in order: a live legacy allowance, the bundle balance, then overage (SMS, or WhatsApp while a legacy tier runs) up to the platform cap. A WhatsApp send names its category service and spends only that wallet. AI credits with allow_owed (finished work only) take the balance to 0 and record the rest as owed (decision 267); the answer's owed field says how much, and the next purchase or grant settles it first. Idempotent per key. Answers 200 with allowed=false and a reason when refused, so callers can tell a refusal from a failure (5xx) and never send free on a failure.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3213,6 +3255,109 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/handlers.creditRefundRequest"
                         }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/s2s/usage/report": {
+            "post": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Records a measured usage event, such as a service's daily AI cost (metric ai_cost_usd), for platform cost and margin reports. It checks no plan limit. Idempotent per tenant, metric and idempotency_key.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Usage"
+                ],
+                "summary": "Record a usage event (S2S, service key)",
+                "parameters": [
+                    {
+                        "description": "Usage event",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.s2sUsageRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "already recorded",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/s2s/usage/summary": {
+            "get": {
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "description": "Sums a measured metric reported with S2SReport (such as ai_cost_usd) between from and to (period_start, RFC 3339), per tenant and per kind of use (metadata by_kind, with the counts in metadata counts), for platform cost and margin reports.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Usage"
+                ],
+                "summary": "Measured usage by tenant and kind (S2S, service key)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Metric type, e.g. ai_cost_usd",
+                        "name": "metric",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Service name, e.g. marketflow",
+                        "name": "service",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start, RFC 3339 (inclusive)",
+                        "name": "from",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "End, RFC 3339 (exclusive)",
+                        "name": "to",
+                        "in": "query",
+                        "required": true
                     }
                 ],
                 "responses": {
@@ -4927,6 +5072,13 @@ const docTemplate = `{
         "credits.AdminSettings": {
             "type": "object",
             "properties": {
+                "channels": {
+                    "description": "Channels are the platform switches of each credit channel (availability.go).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/credits.ChannelSetting"
+                    }
+                },
                 "default_overage_cap_kes": {
                     "type": "number"
                 },
@@ -5125,6 +5277,20 @@ const docTemplate = `{
                 }
             }
         },
+        "credits.ChannelSetting": {
+            "type": "object",
+            "properties": {
+                "channel": {
+                    "type": "string"
+                },
+                "default": {
+                    "type": "boolean"
+                },
+                "enabled": {
+                    "type": "boolean"
+                }
+            }
+        },
         "credits.LegacyWallet": {
             "type": "object",
             "properties": {
@@ -5260,6 +5426,13 @@ const docTemplate = `{
         "handlers.creditAdminSettingsRequest": {
             "type": "object",
             "properties": {
+                "channels": {
+                    "description": "Channels switch credit channels on or off for every business, e.g. {\"sms\": true} once an\nSMS provider is fully configured. A business's own service_configs row overrides it.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "boolean"
+                    }
+                },
                 "low_balance_ratio": {
                     "type": "number"
                 },
@@ -5375,6 +5548,14 @@ const docTemplate = `{
         "handlers.creditSpendRequest": {
             "type": "object",
             "properties": {
+                "allow_owed": {
+                    "description": "AllowOwed applies the short balance rule (decision 267): finished work that costs more than\nthe balance takes it to 0 and the answer's owed field is the rest, settled by the next\npurchase or grant. AI credits only; ignored for the other services.",
+                    "type": "boolean"
+                },
+                "bought_first": {
+                    "description": "BoughtFirst spends bought units before the plan allowance (media and premium models).",
+                    "type": "boolean"
+                },
                 "description": {
                     "type": "string"
                 },
@@ -5543,6 +5724,37 @@ const docTemplate = `{
                 },
                 "tokens": {
                     "type": "integer"
+                }
+            }
+        },
+        "handlers.s2sUsageRequest": {
+            "type": "object",
+            "properties": {
+                "idempotency_key": {
+                    "description": "IdempotencyKey makes a resend after a lost reply a no-op: an event with the same tenant,\nmetric and key is kept once (stored in metadata, no schema change).",
+                    "type": "string"
+                },
+                "metadata": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "metric_type": {
+                    "type": "string"
+                },
+                "period_end": {
+                    "type": "string"
+                },
+                "period_start": {
+                    "type": "string"
+                },
+                "service_name": {
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                },
+                "value": {
+                    "type": "number"
                 }
             }
         },

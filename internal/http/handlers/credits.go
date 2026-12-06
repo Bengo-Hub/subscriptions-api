@@ -41,11 +41,15 @@ type creditSpendRequest struct {
 	PlatformScope bool   `json:"platform_scope"`
 	// BoughtFirst spends bought units before the plan allowance (media and premium models).
 	BoughtFirst bool `json:"bought_first"`
+	// AllowOwed applies the short balance rule (decision 267): finished work that costs more than
+	// the balance takes it to 0 and the answer's owed field is the rest, settled by the next
+	// purchase or grant. AI credits only; ignored for the other services.
+	AllowOwed bool `json:"allow_owed"`
 }
 
 // Consume godoc
 // @Summary Spend credit units for one send (S2S)
-// @Description Spends units in order: a live legacy allowance, the bundle balance, then overage (SMS, or WhatsApp while a legacy tier runs) up to the platform cap. A WhatsApp send names its category service and spends only that wallet. Idempotent per key. Answers 200 with allowed=false and a reason when refused, so callers can tell a refusal from a failure (5xx) and never send free on a failure.
+// @Description Spends units in order: a live legacy allowance, the bundle balance, then overage (SMS, or WhatsApp while a legacy tier runs) up to the platform cap. A WhatsApp send names its category service and spends only that wallet. AI credits with allow_owed (finished work only) take the balance to 0 and record the rest as owed (decision 267); the answer's owed field says how much, and the next purchase or grant settles it first. Idempotent per key. Answers 200 with allowed=false and a reason when refused, so callers can tell a refusal from a failure (5xx) and never send free on a failure.
 // @Tags Credits
 // @Accept json
 // @Produce json
@@ -72,6 +76,7 @@ func (h *CreditsHandler) Consume(w http.ResponseWriter, r *http.Request) {
 	dec, err := h.svc.Consume(r.Context(), credits.ConsumeInput{
 		TenantID: tenantID, Service: chi.URLParam(r, "service"), Units: req.Units, Key: req.Key,
 		Description: req.Description, PlatformScope: req.PlatformScope, BoughtFirst: req.BoughtFirst,
+		AllowOwed: req.AllowOwed,
 	})
 	if err != nil {
 		h.log.Error("credits consume failed", zap.Error(err))
@@ -145,7 +150,7 @@ func (h *CreditsHandler) Catalog(w http.ResponseWriter, r *http.Request) {
 
 // List godoc
 // @Summary Credit balances for the acting tenant
-// @Description Bundle units, plan allowance, owed overage against the cap, and what can be bought, for every credit service.
+// @Description Bundle units, plan allowance, owed overage against the cap, owed AI credits (owed_units, decision 267) and what can be bought, for every credit service; purchase_issues lists paid purchases whose grant is being retried or gave up.
 // @Tags Credits
 // @Produce json
 // @Security BearerAuth
@@ -162,7 +167,16 @@ func (h *CreditsHandler) List(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load credits"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"services": snaps})
+	// Paid purchases whose grant is being retried or gave up (credits/reconcile.go). A read failure
+	// leaves them out; the balances still load.
+	issues, err := h.svc.PurchaseIssues(r.Context(), tenantID)
+	if err != nil {
+		h.log.Warn("credit purchase issues not read", zap.Error(err))
+	}
+	if issues == nil {
+		issues = []credits.PurchaseIssue{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"services": snaps, "purchase_issues": issues})
 }
 
 // Transactions godoc

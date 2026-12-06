@@ -60,19 +60,25 @@ type ConsumeRequest struct {
 	// the allowance. Media and premium models set it, so a trial's starter credits never pay for paid
 	// providers while bought credits are there (owner, decision 240). False keeps quota first.
 	BoughtFirst bool
+	// AllowOwed applies the short balance rule (credit_owed.go) on an Owable service: a spend
+	// larger than the balance takes the balance to 0 and records the rest as owed instead of being
+	// refused. Only finished work sets it (a cost floor top-up); a quote or a start never does.
+	AllowOwed bool
 }
 
 // ConsumeResult reports how a spend was funded.
 type ConsumeResult struct {
-	Allowed       bool    `json:"allowed"`
-	Reason        string  `json:"reason,omitempty"`
-	FromQuota     int64   `json:"from_quota"`
-	FromBundle    int64   `json:"from_bundle"`
-	Overage       int64   `json:"overage_units"`
-	OverageKES    float64 `json:"overage_kes"`
-	BundleBalance int64   `json:"bundle_balance"`
-	QuotaBalance  int64   `json:"quota_balance"`
-	Replayed      bool    `json:"replayed,omitempty"`
+	Allowed    bool    `json:"allowed"`
+	Reason     string  `json:"reason,omitempty"`
+	FromQuota  int64   `json:"from_quota"`
+	FromBundle int64   `json:"from_bundle"`
+	Overage    int64   `json:"overage_units"`
+	OverageKES float64 `json:"overage_kes"`
+	// Owed is the part of the spend the balance did not cover, recorded as owed (AllowOwed).
+	Owed          int64 `json:"owed,omitempty"`
+	BundleBalance int64 `json:"bundle_balance"`
+	QuotaBalance  int64 `json:"quota_balance"`
+	Replayed      bool  `json:"replayed,omitempty"`
 }
 
 type walletRow struct {
@@ -241,6 +247,12 @@ func (s *TokenWalletService) Consume(ctx context.Context, req ConsumeRequest) (C
 	}
 	fromQuota, fromBundle, overage := splitSpend(req.Units, quota != nil, quotaBal, bundle.balance, req.UnlimitedQuota, req.BoughtFirst)
 
+	// The short balance rule: what the balance does not cover is owed, never refused.
+	var owed int64
+	if overage > 0 && req.AllowOwed && spec.Owable {
+		owed, overage = overage, 0
+	}
+
 	var overageKES float64
 	if overage > 0 {
 		if !spec.AllowsOverage() || !req.AllowOverage {
@@ -326,13 +338,18 @@ func (s *TokenWalletService) Consume(ctx context.Context, req ConsumeRequest) (C
 			return ConsumeResult{}, err
 		}
 	}
+	if owed > 0 {
+		if err := row(bundle, ledgerOverage, -owed, "owed", map[string]any{ledgerOwedDelta: owed}); err != nil {
+			return ConsumeResult{}, err
+		}
+	}
 
 	if err := tx.Commit(); err != nil {
 		return ConsumeResult{}, fmt.Errorf("commit consume tx: %w", err)
 	}
 	return ConsumeResult{
 		Allowed: true, FromQuota: fromQuota, FromBundle: fromBundle, Overage: overage, OverageKES: overageKES,
-		BundleBalance: bundle.balance, QuotaBalance: balanceOf(quota),
+		Owed: owed, BundleBalance: bundle.balance, QuotaBalance: balanceOf(quota),
 	}, nil
 }
 
@@ -366,9 +383,9 @@ func (s *TokenWalletService) replayConsume(ctx context.Context, tx *sql.Tx, req 
 	rows, err := tx.QueryContext(ctx, `
 		SELECT idempotency_key, tokens, metadata FROM api_token_transactions
 		WHERE tenant_id = $1 AND service_tag IN ($2, $3)
-		  AND idempotency_key IN ($4, $5, $6)`,
+		  AND idempotency_key IN ($4, $5, $6, $7)`,
 		req.TenantID, req.Service.BundleTag, nonEmpty(req.Service.QuotaTag, req.Service.BundleTag),
-		legKey(req.Key, "quota"), legKey(req.Key, "bundle"), legKey(req.Key, "overage"))
+		legKey(req.Key, "quota"), legKey(req.Key, "bundle"), legKey(req.Key, "overage"), legKey(req.Key, "owed"))
 	if err != nil {
 		return ConsumeResult{}, false, fmt.Errorf("replay lookup: %w", err)
 	}
@@ -388,6 +405,8 @@ func (s *TokenWalletService) replayConsume(ctx context.Context, tx *sql.Tx, req 
 			res.FromQuota = -tokens
 		case legKey(req.Key, "bundle"):
 			res.FromBundle = -tokens
+		case legKey(req.Key, "owed"):
+			res.Owed = -tokens
 		case legKey(req.Key, "overage"):
 			res.Overage = -tokens
 			var m map[string]any
@@ -467,9 +486,9 @@ func (s *TokenWalletService) RefundConsume(ctx context.Context, tenantID uuid.UU
 	var already int
 	if err := tx.QueryRowContext(ctx, `
 		SELECT count(*) FROM api_token_transactions
-		WHERE tenant_id = $1 AND service_tag IN ($2, $3) AND idempotency_key IN ($4, $5, $6)`,
+		WHERE tenant_id = $1 AND service_tag IN ($2, $3) AND idempotency_key IN ($4, $5, $6, $7)`,
 		tenantID, spec.BundleTag, nonEmpty(spec.QuotaTag, spec.BundleTag),
-		legKey(refundKey, "quota"), legKey(refundKey, "bundle"), legKey(refundKey, "overage")).Scan(&already); err != nil {
+		legKey(refundKey, "quota"), legKey(refundKey, "bundle"), legKey(refundKey, "overage"), legKey(refundKey, "owed")).Scan(&already); err != nil {
 		return ConsumeResult{}, fmt.Errorf("refund replay lookup: %w", err)
 	}
 	if already > 0 {
@@ -545,11 +564,28 @@ func (s *TokenWalletService) RefundConsume(ctx context.Context, tenantID uuid.UU
 			return ConsumeResult{}, err
 		}
 	}
+	if orig.Owed > 0 {
+		// Forgive what is still owed; a part a purchase already settled goes back to the bundle.
+		outstanding, err := owedOutstanding(ctx, tx, tenantID, spec)
+		if err != nil {
+			return ConsumeResult{}, err
+		}
+		forgiven := min64(orig.Owed, outstanding)
+		returned := orig.Owed - forgiven
+		if returned > 0 {
+			if err := applyBalance(ctx, tx, bundle, returned, false); err != nil {
+				return ConsumeResult{}, err
+			}
+		}
+		if err := put(bundle, orig.Owed, "owed", map[string]any{ledgerOwedDelta: -forgiven, "returned": returned}); err != nil {
+			return ConsumeResult{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return ConsumeResult{}, fmt.Errorf("commit refund tx: %w", err)
 	}
 	return ConsumeResult{Allowed: true, FromQuota: orig.FromQuota, FromBundle: orig.FromBundle, Overage: orig.Overage,
-		OverageKES: orig.OverageKES, BundleBalance: bundle.balance, QuotaBalance: balanceOf(quota)}, nil
+		OverageKES: orig.OverageKES, Owed: orig.Owed, BundleBalance: bundle.balance, QuotaBalance: balanceOf(quota)}, nil
 }
 
 // CreditRequest adds units to one wallet.
@@ -588,7 +624,9 @@ func (s *TokenWalletService) Credit(ctx context.Context, req CreditRequest) (new
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	wallets, err := s.lockWallets(ctx, tx, req.TenantID, []string{req.ServiceTag})
+	// An owable service's other wallet is locked too, so a purchase and a spend or an allowance
+	// reset never settle or record the same owed units at once.
+	wallets, err := s.lockWallets(ctx, tx, req.TenantID, owableLockTags(req.ServiceTag))
 	if err != nil {
 		return 0, false, err
 	}
@@ -623,6 +661,12 @@ func (s *TokenWalletService) Credit(ctx context.Context, req CreditRequest) (new
 	}); err != nil {
 		return 0, false, err
 	}
+	// A purchase or a grant pays owed units first (decision 267); a refund only restores a spend.
+	if req.Action != ledgerRefund {
+		if _, err := settleOwed(ctx, tx, req.TenantID, w, req.Key); err != nil {
+			return 0, false, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return 0, false, fmt.Errorf("commit credit tx: %w", err)
 	}
@@ -644,7 +688,7 @@ func (s *TokenWalletService) SetQuota(ctx context.Context, tenantID uuid.UUID, q
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	wallets, err := s.lockWallets(ctx, tx, tenantID, []string{quotaTag})
+	wallets, err := s.lockWallets(ctx, tx, tenantID, owableLockTags(quotaTag))
 	if err != nil {
 		return false, err
 	}
@@ -678,6 +722,10 @@ func (s *TokenWalletService) SetQuota(ctx context.Context, tenantID uuid.UUID, q
 		refType: "quota_reset", description: description, key: key,
 		metadata: map[string]any{"period_total": periodTotal},
 	}); err != nil {
+		return false, err
+	}
+	// A fresh allowance is a grant, so it pays owed units first (decision 267).
+	if _, err := settleOwed(ctx, tx, tenantID, w, key); err != nil {
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {

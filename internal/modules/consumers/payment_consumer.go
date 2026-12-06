@@ -397,6 +397,11 @@ func (c *TreasuryPaymentConsumer) handle(ctx context.Context, msg *nats.Msg) err
 		}
 		if ferr := c.credits.FulfilIntent(ctx, tenantID, intentID); ferr != nil {
 			c.log.Error("failed to fulfil credit purchase", zap.String("tenant_id", tenantIDStr), zap.Error(ferr))
+			// The reconcile job retries it after JetStream's own redeliveries give up
+			// (credits/reconcile.go); queueing again keeps the first entry and its attempts.
+			if qerr := c.credits.QueueFulfilRetry(context.WithoutCancel(ctx), tenantID, intentID, ferr); qerr != nil {
+				c.log.Error("could not queue the credit purchase for the reconcile job", zap.String("intent_id", intentID.String()), zap.Error(qerr))
+			}
 			return ferr
 		}
 		c.grantReferralReward(ctx, tenantID)

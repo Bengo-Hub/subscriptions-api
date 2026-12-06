@@ -57,6 +57,10 @@ type MeteredService struct {
 	MetaCategory string
 	// Explainer tells a tenant in plain words which messages fall in the service.
 	Explainer string
+	// Owable lets a caller ask for the short balance rule (owner, decision 267): finished work that
+	// costs more than is left takes the balance down to 0 and records the rest as owed, which the
+	// next purchase or grant settles first. AI credits only; messaging is refused or billed as overage.
+	Owable bool
 }
 
 // CreditCurrency is the currency every credit bundle, tier and overage price is set and charged
@@ -151,8 +155,18 @@ func aiCreditsService() MeteredService {
 			{Code: "bundle_100", Units: 100, PriceKES: 1000, Retired: true},
 			{Code: "bundle_500", Units: 500, PriceKES: 4000, Retired: true},
 		},
-		Label: "AI credits", Unit: "credits",
+		Label: "AI credits", Unit: "credits", Owable: true,
 	}
+}
+
+// owableServiceByTag finds the owable service whose bundle or allowance wallet is tag.
+func owableServiceByTag(tag string) (MeteredService, bool) {
+	for _, code := range MeteredServiceCodes() {
+		if s := creditServices[code]; s.Owable && (s.BundleTag == tag || (s.QuotaTag != "" && s.QuotaTag == tag)) {
+			return s, true
+		}
+	}
+	return MeteredService{}, false
 }
 
 // LookupMeteredService returns the spec for a service code. A retired code resolves to the

@@ -56,6 +56,11 @@ definitions:
     type: object
   credits.AdminSettings:
     properties:
+      channels:
+        description: Channels are the platform switches of each credit channel (availability.go).
+        items:
+          $ref: '#/definitions/credits.ChannelSetting'
+        type: array
       default_overage_cap_kes:
         type: number
       low_balance:
@@ -184,6 +189,15 @@ definitions:
       threshold:
         type: integer
     type: object
+  credits.ChannelSetting:
+    properties:
+      channel:
+        type: string
+      default:
+        type: boolean
+      enabled:
+        type: boolean
+    type: object
   credits.LegacyWallet:
     properties:
       sms_balance:
@@ -281,6 +295,13 @@ definitions:
     type: object
   handlers.creditAdminSettingsRequest:
     properties:
+      channels:
+        additionalProperties:
+          type: boolean
+        description: |-
+          Channels switch credit channels on or off for every business, e.g. {"sms": true} once an
+          SMS provider is fully configured. A business's own service_configs row overrides it.
+        type: object
       low_balance_ratio:
         type: number
       low_balance_units:
@@ -355,6 +376,16 @@ definitions:
     type: object
   handlers.creditSpendRequest:
     properties:
+      allow_owed:
+        description: |-
+          AllowOwed applies the short balance rule (decision 267): finished work that costs more than
+          the balance takes it to 0 and the answer's owed field is the rest, settled by the next
+          purchase or grant. AI credits only; ignored for the other services.
+        type: boolean
+      bought_first:
+        description: BoughtFirst spends bought units before the plan allowance (media
+          and premium models).
+        type: boolean
       description:
         type: string
       key:
@@ -472,6 +503,29 @@ definitions:
         type: string
       tokens:
         type: integer
+    type: object
+  handlers.s2sUsageRequest:
+    properties:
+      idempotency_key:
+        description: |-
+          IdempotencyKey makes a resend after a lost reply a no-op: an event with the same tenant,
+          metric and key is kept once (stored in metadata, no schema change).
+        type: string
+      metadata:
+        additionalProperties: {}
+        type: object
+      metric_type:
+        type: string
+      period_end:
+        type: string
+      period_start:
+        type: string
+      service_name:
+        type: string
+      tenant_id:
+        type: string
+      value:
+        type: number
     type: object
   handlers.supportAgreementDTO:
     properties:
@@ -1079,7 +1133,9 @@ paths:
         1,000,000, two decimal places at most. Takes effect immediately on the serving
         replica and within one minute on the others. low_balance_ratio (0.01 to 0.9)
         and low_balance_units (0 to 1,000,000) are the platform default low-balance
-        alert lines every tenant inherits. Send any one or more fields.
+        alert lines every tenant inherits. channels switches credit channels (sms,
+        whatsapp, ai_credits) for every business; a channel that is off cannot be
+        bought or used. SMS is off until set. Send any one or more fields.
       parameters:
       - description: Settings
         in: body
@@ -2404,8 +2460,10 @@ paths:
       - Billing
   /credits:
     get:
-      description: Bundle units, plan allowance, owed overage against the cap, and
-        what can be bought, for every credit service.
+      description: Bundle units, plan allowance, owed overage against the cap, owed
+        AI credits (owed_units, decision 267) and what can be bought, for every credit
+        service; purchase_issues lists paid purchases whose grant is being retried
+        or gave up.
       produces:
       - application/json
       responses:
@@ -2563,7 +2621,7 @@ paths:
             type: object
       security:
       - BearerAuth: []
-      summary: Bundle wallet history
+      summary: Credit history of a service (bought units and the plan allowance)
       tags:
       - Credits
   /credits/alert-settings:
@@ -2665,6 +2723,38 @@ paths:
       - BearerAuth: []
       summary: Buy credits for several kinds of one group (the WhatsApp kinds) in
         one payment
+      tags:
+      - Credits
+  /credits/purchases/{intent_id}/confirm:
+    post:
+      description: Called by the page that took the payment once Treasury reports
+        it paid, so the units are in the balance before the page reloads it. Treasury
+        is asked for the intent's status, so nothing is granted for an unpaid intent;
+        the grant is keyed by intent, so the treasury.payment.succeeded event granting
+        the same purchase changes nothing. 202 with status pending while the payment
+        is still open.
+      parameters:
+      - description: Treasury payment intent id returned by the purchase
+        in: path
+        name: intent_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "202":
+          description: Accepted
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Grant a paid credit purchase now
       tags:
       - Credits
   /credits/referrals:
@@ -3017,9 +3107,11 @@ paths:
       description: 'Spends units in order: a live legacy allowance, the bundle balance,
         then overage (SMS, or WhatsApp while a legacy tier runs) up to the platform
         cap. A WhatsApp send names its category service and spends only that wallet.
-        Idempotent per key. Answers 200 with allowed=false and a reason when refused,
-        so callers can tell a refusal from a failure (5xx) and never send free on
-        a failure.'
+        AI credits with allow_owed (finished work only) take the balance to 0 and
+        record the rest as owed (decision 267); the answer''s owed field says how
+        much, and the next purchase or grant settles it first. Idempotent per key.
+        Answers 200 with allowed=false and a reason when refused, so callers can tell
+        a refusal from a failure (5xx) and never send free on a failure.'
       parameters:
       - description: sms, whatsapp_marketing, whatsapp_utility, whatsapp_authentication,
           whatsapp_service or ai_credits (whatsapp is an alias of whatsapp_utility)
@@ -3179,6 +3271,78 @@ paths:
       summary: WhatsApp credits bought and spent per tenant and category (S2S)
       tags:
       - Credits
+  /s2s/usage/report:
+    post:
+      consumes:
+      - application/json
+      description: Records a measured usage event, such as a service's daily AI cost
+        (metric ai_cost_usd), for platform cost and margin reports. It checks no plan
+        limit. Idempotent per tenant, metric and idempotency_key.
+      parameters:
+      - description: Usage event
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.s2sUsageRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: already recorded
+          schema:
+            additionalProperties: true
+            type: object
+        "201":
+          description: Created
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - ApiKeyAuth: []
+      summary: Record a usage event (S2S, service key)
+      tags:
+      - Usage
+  /s2s/usage/summary:
+    get:
+      description: Sums a measured metric reported with S2SReport (such as ai_cost_usd)
+        between from and to (period_start, RFC 3339), per tenant and per kind of use
+        (metadata by_kind, with the counts in metadata counts), for platform cost
+        and margin reports.
+      parameters:
+      - description: Metric type, e.g. ai_cost_usd
+        in: query
+        name: metric
+        required: true
+        type: string
+      - description: Service name, e.g. marketflow
+        in: query
+        name: service
+        required: true
+        type: string
+      - description: Start, RFC 3339 (inclusive)
+        in: query
+        name: from
+        required: true
+        type: string
+      - description: End, RFC 3339 (exclusive)
+        in: query
+        name: to
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - ApiKeyAuth: []
+      summary: Measured usage by tenant and kind (S2S, service key)
+      tags:
+      - Usage
   /service-charges/plans:
     get:
       description: Returns all active service charge plans, optionally filtered by

@@ -47,6 +47,9 @@ type ServiceSnapshot struct {
 	PeriodStart     time.Time `json:"period_start"`
 	UsedThisPeriod  int64     `json:"used_this_period"`
 	AddedThisPeriod int64     `json:"added_this_period"`
+	// OwedUnits is what finished work cost beyond the balance (the short balance rule, decision
+	// 267); the next purchase or grant pays it first. Always 0 for services that cannot be owed.
+	OwedUnits int64 `json:"owed_units"`
 }
 
 // CatalogEntry is the public price list of one credit service.
@@ -155,6 +158,11 @@ func (s *Service) Snapshot(ctx context.Context, tenantID uuid.UUID, spec billing
 		return ServiceSnapshot{}, err
 	}
 	snap.PeriodStart, snap.UsedThisPeriod, snap.AddedThisPeriod = period.Start, period.Used, period.Added
+	owed, err := s.wallets.OwedUnits(ctx, tenantID, spec)
+	if err != nil {
+		return ServiceSnapshot{}, err
+	}
+	snap.OwedUnits = owed
 	return snap, nil
 }
 

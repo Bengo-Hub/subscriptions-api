@@ -512,6 +512,8 @@ func (a *App) Run(ctx context.Context) error {
 	// Start the credits job (monthly allowance refill for WhatsApp tiers and plan AI credits)
 	if a.orm != nil && a.creditsSvc != nil {
 		jobs.StartCreditsJob(ctx, a.log, a.creditsSvc)
+		// Paid credit purchases whose grant failed are retried with backoff, then marked failed.
+		jobs.StartPurchaseReconcileJob(ctx, a.log, a.creditsSvc)
 	}
 
 	// Start the daily idempotency ledger prune (claims older than 30 days)

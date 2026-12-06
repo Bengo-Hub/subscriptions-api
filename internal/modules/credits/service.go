@@ -55,6 +55,9 @@ type Service struct {
 
 	// avail caches the channel switches (availability.go).
 	avail availCache
+
+	// reconcileStore overrides the purchase reconcile queue (tests); nil uses the database.
+	reconcileStore reconcileStore
 }
 
 // New creates the credits service.
@@ -175,6 +178,9 @@ type ConsumeInput struct {
 	PlatformScope bool
 	// BoughtFirst spends bought units before the plan allowance (media and premium models, decision 240).
 	BoughtFirst bool
+	// AllowOwed applies the short balance rule (decision 267) on an owable service: finished work
+	// that costs more than the balance takes it to 0 and the rest is owed (billing/credit_owed.go).
+	AllowOwed bool
 }
 
 // Consume decides and records a spend. Exempt tenants and platform-scope sends are allowed and
@@ -203,7 +209,7 @@ func (s *Service) Consume(ctx context.Context, in ConsumeInput) (Decision, error
 	req := billing.ConsumeRequest{
 		TenantID: in.TenantID, Service: spec, Units: in.Units, Key: in.Key, Description: in.Description,
 		SubscriptionID: cov.Sub.ID, AllowOverage: cov.OverageOK, UnlimitedQuota: cov.Unlimited && cov.QuotaLive,
-		BoughtFirst: in.BoughtFirst,
+		BoughtFirst: in.BoughtFirst, AllowOwed: in.AllowOwed,
 	}
 	if !cov.QuotaLive {
 		// An expired tier must not keep spending its stale allowance between the expiry and the
