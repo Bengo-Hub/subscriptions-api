@@ -59,6 +59,8 @@ type ServicesConfig struct {
 	SubscriptionsUI string `envconfig:"SUBSCRIPTIONS_UI_URL" default:"https://pricing.codevertexafrica.com"`
 	TreasuryAPIKey  string `envconfig:"INTERNAL_SERVICE_KEY"`
 	MarketflowAPI   string `envconfig:"MARKETFLOW_API_URL" default:"https://marketflowapi.codevertexafrica.com"`
+	// NotificationsAPI emails platform alerts (credits/purchase_alert.go). Same default as auth-api.
+	NotificationsAPI string `envconfig:"NOTIFICATIONS_API_URL" default:"http://notifications-api.notifications.svc.cluster.local:4000"`
 	// ISPBillingAPI is the isp-billing backend used to fetch the exact point-in-time active
 	// PPPoE subscriber count for ISP usage billing (S2S, authenticated with INTERNAL_SERVICE_KEY).
 	ISPBillingAPI string `envconfig:"ISP_BILLING_API_URL" default:"https://ispbillingapi.codevertexafrica.com"`

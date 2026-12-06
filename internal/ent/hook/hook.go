@@ -57,6 +57,18 @@ func (f CouponFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, erro
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.CouponMutation", m)
 }
 
+// The CreditPurchaseRetryFunc type is an adapter to allow the use of ordinary
+// function as CreditPurchaseRetry mutator.
+type CreditPurchaseRetryFunc func(context.Context, *ent.CreditPurchaseRetryMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f CreditPurchaseRetryFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.CreditPurchaseRetryMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.CreditPurchaseRetryMutation", m)
+}
+
 // The CustomAddonFunc type is an adapter to allow the use of ordinary
 // function as CustomAddon mutator.
 type CustomAddonFunc func(context.Context, *ent.CustomAddonMutation) (ent.Value, error)

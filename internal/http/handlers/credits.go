@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 
+	authclient "github.com/Bengo-Hub/shared-auth-client"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -405,6 +406,38 @@ func (h *CreditsHandler) AdminGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"balance": bal, "applied": applied})
+}
+
+// AdminGrantPurchase godoc
+// @Summary Grant a paid credit purchase whose automatic grant failed
+// @Description For a purchase the reconcile job gave up on. Treasury is asked for the payment, so only a paid credit purchase grants, and the units are keyed by the payment: a repeated call or a later confirm adds nothing. It clears the purchase from the tenant's purchase_issues. Use it instead of adding units by hand, which a later confirm would add again. 409 with the reason when nothing was granted.
+// @Tags Credits
+// @Produce json
+// @Security BearerAuth
+// @Param tenant_id path string true "Tenant UUID"
+// @Param intent_id path string true "Treasury payment intent id, as in the alert"
+// @Success 200 {object} map[string]any
+// @Failure 409 {object} map[string]any
+// @Router /admin/tenants/{tenant_id}/credits/purchases/{intent_id}/grant [post]
+func (h *CreditsHandler) AdminGrantPurchase(w http.ResponseWriter, r *http.Request) {
+	tenantID, terr := uuid.Parse(chi.URLParam(r, "tenant_id"))
+	intentID, ierr := uuid.Parse(chi.URLParam(r, "intent_id"))
+	if terr != nil || ierr != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid tenant_id or intent id"})
+		return
+	}
+	by := ""
+	if claims, ok := authclient.ClaimsFromContext(r.Context()); ok && claims != nil {
+		by = claims.Subject
+	}
+	fields := []zap.Field{zap.String("tenant_id", tenantID.String()), zap.String("intent_id", intentID.String()), zap.String("by", by)}
+	if err := h.svc.FulfilIntent(r.Context(), tenantID, intentID); err != nil {
+		h.log.Warn("platform admin could not grant a credit purchase", append(fields, zap.Error(err))...)
+		writeJSON(w, http.StatusConflict, map[string]string{"status": "not_granted", "error": err.Error()})
+		return
+	}
+	h.log.Info("platform admin granted a credit purchase", fields...)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "granted", "intent_id": intentID.String()})
 }
 
 // Check godoc

@@ -139,6 +139,9 @@ func New(ctx context.Context) (*App, error) {
 		if err := migrate.MoveWhatsAppToCategories(ctx, sqlDB); err != nil {
 			return nil, fmt.Errorf("whatsapp category move: %w", err)
 		}
+		if err := migrate.MovePurchaseRetriesToTable(ctx, sqlDB); err != nil {
+			return nil, err
+		}
 		log.Info("versioned migrations completed - run 'go run cmd/seed/main.go' to seed initial data (idempotent)")
 	}
 
@@ -337,7 +340,11 @@ func New(ctx context.Context) (*App, error) {
 	credits.TrialStarterCredits = int64(cfg.App.TrialStarterCredits)
 	creditsSvc := credits.New(log, ormClient, billing.NewTokenWalletService(log, ormClient, sqlDB), subscriptionSvc).
 		// VAT on credit purchases only when the platform charges it (treasury tax profile).
-		WithVAT(invoiceSvc.PlatformVATRate)
+		WithVAT(invoiceSvc.PlatformVATRate).
+		WithPurchaseAlert(credits.NewPurchaseAlert(
+			serviceclient.New(serviceclient.DefaultConfig(cfg.Services.AuthAPI, "auth-api", log)),
+			serviceclient.New(serviceclient.DefaultConfig(cfg.Services.NotificationsAPI, "notifications-api", log)),
+			cfg.Services.TreasuryAPIKey, log))
 	subscriptionSvc.SetAddonResolver(creditsSvc.AddonResolver())
 	// notifications-api's provider health moves the SMS credits switch (credits/channel_health.go).
 	if natsConn != nil {

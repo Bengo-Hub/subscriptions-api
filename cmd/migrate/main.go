@@ -81,6 +81,9 @@ func main() {
 	if migrateErr == nil {
 		migrateErr = migrate.MoveWhatsAppToCategories(ctx, db)
 	}
+	if migrateErr == nil {
+		migrateErr = migrate.MovePurchaseRetriesToTable(ctx, db)
+	}
 	unlock()
 	if migrateErr != nil {
 		log.Fatalf("run migrations: %v", migrateErr)

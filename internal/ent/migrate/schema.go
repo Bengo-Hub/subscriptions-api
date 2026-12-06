@@ -186,6 +186,39 @@ var (
 			},
 		},
 	}
+	// CreditPurchaseRetriesColumns holds the columns for the "credit_purchase_retries" table.
+	CreditPurchaseRetriesColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeUUID},
+		{Name: "tenant_id", Type: field.TypeUUID},
+		{Name: "intent_id", Type: field.TypeUUID},
+		{Name: "status", Type: field.TypeEnum, Enums: []string{"retrying", "failed"}, Default: "retrying"},
+		{Name: "attempts", Type: field.TypeInt, Default: 0},
+		{Name: "next_attempt_at", Type: field.TypeTime, Nullable: true},
+		{Name: "last_error", Type: field.TypeString, Size: 2147483647, Default: ""},
+		{Name: "alert_attempts", Type: field.TypeInt, Default: 0},
+		{Name: "next_alert_at", Type: field.TypeTime, Nullable: true},
+		{Name: "alerted_at", Type: field.TypeTime, Nullable: true},
+		{Name: "created_at", Type: field.TypeTime},
+		{Name: "updated_at", Type: field.TypeTime},
+	}
+	// CreditPurchaseRetriesTable holds the schema information for the "credit_purchase_retries" table.
+	CreditPurchaseRetriesTable = &schema.Table{
+		Name:       "credit_purchase_retries",
+		Columns:    CreditPurchaseRetriesColumns,
+		PrimaryKey: []*schema.Column{CreditPurchaseRetriesColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "creditpurchaseretry_tenant_id_intent_id",
+				Unique:  true,
+				Columns: []*schema.Column{CreditPurchaseRetriesColumns[1], CreditPurchaseRetriesColumns[2]},
+			},
+			{
+				Name:    "creditpurchaseretry_status_next_attempt_at",
+				Unique:  false,
+				Columns: []*schema.Column{CreditPurchaseRetriesColumns[3], CreditPurchaseRetriesColumns[5]},
+			},
+		},
+	}
 	// CustomAddonsColumns holds the columns for the "custom_addons" table.
 	CustomAddonsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeUUID},
@@ -1540,6 +1573,7 @@ var (
 		APITokenWalletsTable,
 		BundlesTable,
 		CouponsTable,
+		CreditPurchaseRetriesTable,
 		CustomAddonsTable,
 		EmailLicensesTable,
 		EmailPlansTable,

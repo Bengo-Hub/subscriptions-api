@@ -56,8 +56,9 @@ type Service struct {
 	// avail caches the channel switches (availability.go).
 	avail availCache
 
-	// reconcileStore overrides the purchase reconcile queue (tests); nil uses the database.
-	reconcileStore reconcileStore
+	// purchaseAlert tells the platform admins a paid purchase could not be granted
+	// (purchase_alert.go); nil sends nothing.
+	purchaseAlert PurchaseAlert
 }
 
 // New creates the credits service.

@@ -15,6 +15,7 @@ import (
 	"github.com/bengobox/subscription-service/internal/ent/apitokenwallet"
 	"github.com/bengobox/subscription-service/internal/ent/bundle"
 	"github.com/bengobox/subscription-service/internal/ent/coupon"
+	"github.com/bengobox/subscription-service/internal/ent/creditpurchaseretry"
 	"github.com/bengobox/subscription-service/internal/ent/customaddon"
 	"github.com/bengobox/subscription-service/internal/ent/emaillicense"
 	"github.com/bengobox/subscription-service/internal/ent/emailplan"
@@ -61,6 +62,7 @@ const (
 	TypeApiTokenWallet                = "ApiTokenWallet"
 	TypeBundle                        = "Bundle"
 	TypeCoupon                        = "Coupon"
+	TypeCreditPurchaseRetry           = "CreditPurchaseRetry"
 	TypeCustomAddon                   = "CustomAddon"
 	TypeEmailLicense                  = "EmailLicense"
 	TypeEmailPlan                     = "EmailPlan"
@@ -4830,6 +4832,1007 @@ func (m *CouponMutation) ClearEdge(name string) error {
 // It returns an error if the edge is not defined in the schema.
 func (m *CouponMutation) ResetEdge(name string) error {
 	return fmt.Errorf("unknown Coupon edge %s", name)
+}
+
+// CreditPurchaseRetryMutation represents an operation that mutates the CreditPurchaseRetry nodes in the graph.
+type CreditPurchaseRetryMutation struct {
+	config
+	op                Op
+	typ               string
+	id                *uuid.UUID
+	tenant_id         *uuid.UUID
+	intent_id         *uuid.UUID
+	status            *creditpurchaseretry.Status
+	attempts          *int
+	addattempts       *int
+	next_attempt_at   *time.Time
+	last_error        *string
+	alert_attempts    *int
+	addalert_attempts *int
+	next_alert_at     *time.Time
+	alerted_at        *time.Time
+	created_at        *time.Time
+	updated_at        *time.Time
+	clearedFields     map[string]struct{}
+	done              bool
+	oldValue          func(context.Context) (*CreditPurchaseRetry, error)
+	predicates        []predicate.CreditPurchaseRetry
+}
+
+var _ ent.Mutation = (*CreditPurchaseRetryMutation)(nil)
+
+// creditpurchaseretryOption allows management of the mutation configuration using functional options.
+type creditpurchaseretryOption func(*CreditPurchaseRetryMutation)
+
+// newCreditPurchaseRetryMutation creates new mutation for the CreditPurchaseRetry entity.
+func newCreditPurchaseRetryMutation(c config, op Op, opts ...creditpurchaseretryOption) *CreditPurchaseRetryMutation {
+	m := &CreditPurchaseRetryMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeCreditPurchaseRetry,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withCreditPurchaseRetryID sets the ID field of the mutation.
+func withCreditPurchaseRetryID(id uuid.UUID) creditpurchaseretryOption {
+	return func(m *CreditPurchaseRetryMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *CreditPurchaseRetry
+		)
+		m.oldValue = func(ctx context.Context) (*CreditPurchaseRetry, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().CreditPurchaseRetry.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withCreditPurchaseRetry sets the old CreditPurchaseRetry of the mutation.
+func withCreditPurchaseRetry(node *CreditPurchaseRetry) creditpurchaseretryOption {
+	return func(m *CreditPurchaseRetryMutation) {
+		m.oldValue = func(context.Context) (*CreditPurchaseRetry, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m CreditPurchaseRetryMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m CreditPurchaseRetryMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of CreditPurchaseRetry entities.
+func (m *CreditPurchaseRetryMutation) SetID(id uuid.UUID) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *CreditPurchaseRetryMutation) ID() (id uuid.UUID, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *CreditPurchaseRetryMutation) IDs(ctx context.Context) ([]uuid.UUID, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []uuid.UUID{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().CreditPurchaseRetry.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetTenantID sets the "tenant_id" field.
+func (m *CreditPurchaseRetryMutation) SetTenantID(u uuid.UUID) {
+	m.tenant_id = &u
+}
+
+// TenantID returns the value of the "tenant_id" field in the mutation.
+func (m *CreditPurchaseRetryMutation) TenantID() (r uuid.UUID, exists bool) {
+	v := m.tenant_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTenantID returns the old "tenant_id" field's value of the CreditPurchaseRetry entity.
+// If the CreditPurchaseRetry object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreditPurchaseRetryMutation) OldTenantID(ctx context.Context) (v uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTenantID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTenantID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTenantID: %w", err)
+	}
+	return oldValue.TenantID, nil
+}
+
+// ResetTenantID resets all changes to the "tenant_id" field.
+func (m *CreditPurchaseRetryMutation) ResetTenantID() {
+	m.tenant_id = nil
+}
+
+// SetIntentID sets the "intent_id" field.
+func (m *CreditPurchaseRetryMutation) SetIntentID(u uuid.UUID) {
+	m.intent_id = &u
+}
+
+// IntentID returns the value of the "intent_id" field in the mutation.
+func (m *CreditPurchaseRetryMutation) IntentID() (r uuid.UUID, exists bool) {
+	v := m.intent_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldIntentID returns the old "intent_id" field's value of the CreditPurchaseRetry entity.
+// If the CreditPurchaseRetry object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreditPurchaseRetryMutation) OldIntentID(ctx context.Context) (v uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldIntentID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldIntentID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldIntentID: %w", err)
+	}
+	return oldValue.IntentID, nil
+}
+
+// ResetIntentID resets all changes to the "intent_id" field.
+func (m *CreditPurchaseRetryMutation) ResetIntentID() {
+	m.intent_id = nil
+}
+
+// SetStatus sets the "status" field.
+func (m *CreditPurchaseRetryMutation) SetStatus(c creditpurchaseretry.Status) {
+	m.status = &c
+}
+
+// Status returns the value of the "status" field in the mutation.
+func (m *CreditPurchaseRetryMutation) Status() (r creditpurchaseretry.Status, exists bool) {
+	v := m.status
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldStatus returns the old "status" field's value of the CreditPurchaseRetry entity.
+// If the CreditPurchaseRetry object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreditPurchaseRetryMutation) OldStatus(ctx context.Context) (v creditpurchaseretry.Status, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldStatus is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldStatus requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldStatus: %w", err)
+	}
+	return oldValue.Status, nil
+}
+
+// ResetStatus resets all changes to the "status" field.
+func (m *CreditPurchaseRetryMutation) ResetStatus() {
+	m.status = nil
+}
+
+// SetAttempts sets the "attempts" field.
+func (m *CreditPurchaseRetryMutation) SetAttempts(i int) {
+	m.attempts = &i
+	m.addattempts = nil
+}
+
+// Attempts returns the value of the "attempts" field in the mutation.
+func (m *CreditPurchaseRetryMutation) Attempts() (r int, exists bool) {
+	v := m.attempts
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAttempts returns the old "attempts" field's value of the CreditPurchaseRetry entity.
+// If the CreditPurchaseRetry object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreditPurchaseRetryMutation) OldAttempts(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAttempts is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAttempts requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAttempts: %w", err)
+	}
+	return oldValue.Attempts, nil
+}
+
+// AddAttempts adds i to the "attempts" field.
+func (m *CreditPurchaseRetryMutation) AddAttempts(i int) {
+	if m.addattempts != nil {
+		*m.addattempts += i
+	} else {
+		m.addattempts = &i
+	}
+}
+
+// AddedAttempts returns the value that was added to the "attempts" field in this mutation.
+func (m *CreditPurchaseRetryMutation) AddedAttempts() (r int, exists bool) {
+	v := m.addattempts
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetAttempts resets all changes to the "attempts" field.
+func (m *CreditPurchaseRetryMutation) ResetAttempts() {
+	m.attempts = nil
+	m.addattempts = nil
+}
+
+// SetNextAttemptAt sets the "next_attempt_at" field.
+func (m *CreditPurchaseRetryMutation) SetNextAttemptAt(t time.Time) {
+	m.next_attempt_at = &t
+}
+
+// NextAttemptAt returns the value of the "next_attempt_at" field in the mutation.
+func (m *CreditPurchaseRetryMutation) NextAttemptAt() (r time.Time, exists bool) {
+	v := m.next_attempt_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldNextAttemptAt returns the old "next_attempt_at" field's value of the CreditPurchaseRetry entity.
+// If the CreditPurchaseRetry object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreditPurchaseRetryMutation) OldNextAttemptAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldNextAttemptAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldNextAttemptAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldNextAttemptAt: %w", err)
+	}
+	return oldValue.NextAttemptAt, nil
+}
+
+// ClearNextAttemptAt clears the value of the "next_attempt_at" field.
+func (m *CreditPurchaseRetryMutation) ClearNextAttemptAt() {
+	m.next_attempt_at = nil
+	m.clearedFields[creditpurchaseretry.FieldNextAttemptAt] = struct{}{}
+}
+
+// NextAttemptAtCleared returns if the "next_attempt_at" field was cleared in this mutation.
+func (m *CreditPurchaseRetryMutation) NextAttemptAtCleared() bool {
+	_, ok := m.clearedFields[creditpurchaseretry.FieldNextAttemptAt]
+	return ok
+}
+
+// ResetNextAttemptAt resets all changes to the "next_attempt_at" field.
+func (m *CreditPurchaseRetryMutation) ResetNextAttemptAt() {
+	m.next_attempt_at = nil
+	delete(m.clearedFields, creditpurchaseretry.FieldNextAttemptAt)
+}
+
+// SetLastError sets the "last_error" field.
+func (m *CreditPurchaseRetryMutation) SetLastError(s string) {
+	m.last_error = &s
+}
+
+// LastError returns the value of the "last_error" field in the mutation.
+func (m *CreditPurchaseRetryMutation) LastError() (r string, exists bool) {
+	v := m.last_error
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLastError returns the old "last_error" field's value of the CreditPurchaseRetry entity.
+// If the CreditPurchaseRetry object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreditPurchaseRetryMutation) OldLastError(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLastError is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLastError requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLastError: %w", err)
+	}
+	return oldValue.LastError, nil
+}
+
+// ResetLastError resets all changes to the "last_error" field.
+func (m *CreditPurchaseRetryMutation) ResetLastError() {
+	m.last_error = nil
+}
+
+// SetAlertAttempts sets the "alert_attempts" field.
+func (m *CreditPurchaseRetryMutation) SetAlertAttempts(i int) {
+	m.alert_attempts = &i
+	m.addalert_attempts = nil
+}
+
+// AlertAttempts returns the value of the "alert_attempts" field in the mutation.
+func (m *CreditPurchaseRetryMutation) AlertAttempts() (r int, exists bool) {
+	v := m.alert_attempts
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAlertAttempts returns the old "alert_attempts" field's value of the CreditPurchaseRetry entity.
+// If the CreditPurchaseRetry object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreditPurchaseRetryMutation) OldAlertAttempts(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAlertAttempts is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAlertAttempts requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAlertAttempts: %w", err)
+	}
+	return oldValue.AlertAttempts, nil
+}
+
+// AddAlertAttempts adds i to the "alert_attempts" field.
+func (m *CreditPurchaseRetryMutation) AddAlertAttempts(i int) {
+	if m.addalert_attempts != nil {
+		*m.addalert_attempts += i
+	} else {
+		m.addalert_attempts = &i
+	}
+}
+
+// AddedAlertAttempts returns the value that was added to the "alert_attempts" field in this mutation.
+func (m *CreditPurchaseRetryMutation) AddedAlertAttempts() (r int, exists bool) {
+	v := m.addalert_attempts
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetAlertAttempts resets all changes to the "alert_attempts" field.
+func (m *CreditPurchaseRetryMutation) ResetAlertAttempts() {
+	m.alert_attempts = nil
+	m.addalert_attempts = nil
+}
+
+// SetNextAlertAt sets the "next_alert_at" field.
+func (m *CreditPurchaseRetryMutation) SetNextAlertAt(t time.Time) {
+	m.next_alert_at = &t
+}
+
+// NextAlertAt returns the value of the "next_alert_at" field in the mutation.
+func (m *CreditPurchaseRetryMutation) NextAlertAt() (r time.Time, exists bool) {
+	v := m.next_alert_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldNextAlertAt returns the old "next_alert_at" field's value of the CreditPurchaseRetry entity.
+// If the CreditPurchaseRetry object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreditPurchaseRetryMutation) OldNextAlertAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldNextAlertAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldNextAlertAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldNextAlertAt: %w", err)
+	}
+	return oldValue.NextAlertAt, nil
+}
+
+// ClearNextAlertAt clears the value of the "next_alert_at" field.
+func (m *CreditPurchaseRetryMutation) ClearNextAlertAt() {
+	m.next_alert_at = nil
+	m.clearedFields[creditpurchaseretry.FieldNextAlertAt] = struct{}{}
+}
+
+// NextAlertAtCleared returns if the "next_alert_at" field was cleared in this mutation.
+func (m *CreditPurchaseRetryMutation) NextAlertAtCleared() bool {
+	_, ok := m.clearedFields[creditpurchaseretry.FieldNextAlertAt]
+	return ok
+}
+
+// ResetNextAlertAt resets all changes to the "next_alert_at" field.
+func (m *CreditPurchaseRetryMutation) ResetNextAlertAt() {
+	m.next_alert_at = nil
+	delete(m.clearedFields, creditpurchaseretry.FieldNextAlertAt)
+}
+
+// SetAlertedAt sets the "alerted_at" field.
+func (m *CreditPurchaseRetryMutation) SetAlertedAt(t time.Time) {
+	m.alerted_at = &t
+}
+
+// AlertedAt returns the value of the "alerted_at" field in the mutation.
+func (m *CreditPurchaseRetryMutation) AlertedAt() (r time.Time, exists bool) {
+	v := m.alerted_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAlertedAt returns the old "alerted_at" field's value of the CreditPurchaseRetry entity.
+// If the CreditPurchaseRetry object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreditPurchaseRetryMutation) OldAlertedAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAlertedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAlertedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAlertedAt: %w", err)
+	}
+	return oldValue.AlertedAt, nil
+}
+
+// ClearAlertedAt clears the value of the "alerted_at" field.
+func (m *CreditPurchaseRetryMutation) ClearAlertedAt() {
+	m.alerted_at = nil
+	m.clearedFields[creditpurchaseretry.FieldAlertedAt] = struct{}{}
+}
+
+// AlertedAtCleared returns if the "alerted_at" field was cleared in this mutation.
+func (m *CreditPurchaseRetryMutation) AlertedAtCleared() bool {
+	_, ok := m.clearedFields[creditpurchaseretry.FieldAlertedAt]
+	return ok
+}
+
+// ResetAlertedAt resets all changes to the "alerted_at" field.
+func (m *CreditPurchaseRetryMutation) ResetAlertedAt() {
+	m.alerted_at = nil
+	delete(m.clearedFields, creditpurchaseretry.FieldAlertedAt)
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *CreditPurchaseRetryMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *CreditPurchaseRetryMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the CreditPurchaseRetry entity.
+// If the CreditPurchaseRetry object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreditPurchaseRetryMutation) OldCreatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *CreditPurchaseRetryMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// SetUpdatedAt sets the "updated_at" field.
+func (m *CreditPurchaseRetryMutation) SetUpdatedAt(t time.Time) {
+	m.updated_at = &t
+}
+
+// UpdatedAt returns the value of the "updated_at" field in the mutation.
+func (m *CreditPurchaseRetryMutation) UpdatedAt() (r time.Time, exists bool) {
+	v := m.updated_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpdatedAt returns the old "updated_at" field's value of the CreditPurchaseRetry entity.
+// If the CreditPurchaseRetry object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CreditPurchaseRetryMutation) OldUpdatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpdatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpdatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpdatedAt: %w", err)
+	}
+	return oldValue.UpdatedAt, nil
+}
+
+// ResetUpdatedAt resets all changes to the "updated_at" field.
+func (m *CreditPurchaseRetryMutation) ResetUpdatedAt() {
+	m.updated_at = nil
+}
+
+// Where appends a list predicates to the CreditPurchaseRetryMutation builder.
+func (m *CreditPurchaseRetryMutation) Where(ps ...predicate.CreditPurchaseRetry) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the CreditPurchaseRetryMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *CreditPurchaseRetryMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.CreditPurchaseRetry, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *CreditPurchaseRetryMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *CreditPurchaseRetryMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (CreditPurchaseRetry).
+func (m *CreditPurchaseRetryMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *CreditPurchaseRetryMutation) Fields() []string {
+	fields := make([]string, 0, 11)
+	if m.tenant_id != nil {
+		fields = append(fields, creditpurchaseretry.FieldTenantID)
+	}
+	if m.intent_id != nil {
+		fields = append(fields, creditpurchaseretry.FieldIntentID)
+	}
+	if m.status != nil {
+		fields = append(fields, creditpurchaseretry.FieldStatus)
+	}
+	if m.attempts != nil {
+		fields = append(fields, creditpurchaseretry.FieldAttempts)
+	}
+	if m.next_attempt_at != nil {
+		fields = append(fields, creditpurchaseretry.FieldNextAttemptAt)
+	}
+	if m.last_error != nil {
+		fields = append(fields, creditpurchaseretry.FieldLastError)
+	}
+	if m.alert_attempts != nil {
+		fields = append(fields, creditpurchaseretry.FieldAlertAttempts)
+	}
+	if m.next_alert_at != nil {
+		fields = append(fields, creditpurchaseretry.FieldNextAlertAt)
+	}
+	if m.alerted_at != nil {
+		fields = append(fields, creditpurchaseretry.FieldAlertedAt)
+	}
+	if m.created_at != nil {
+		fields = append(fields, creditpurchaseretry.FieldCreatedAt)
+	}
+	if m.updated_at != nil {
+		fields = append(fields, creditpurchaseretry.FieldUpdatedAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *CreditPurchaseRetryMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case creditpurchaseretry.FieldTenantID:
+		return m.TenantID()
+	case creditpurchaseretry.FieldIntentID:
+		return m.IntentID()
+	case creditpurchaseretry.FieldStatus:
+		return m.Status()
+	case creditpurchaseretry.FieldAttempts:
+		return m.Attempts()
+	case creditpurchaseretry.FieldNextAttemptAt:
+		return m.NextAttemptAt()
+	case creditpurchaseretry.FieldLastError:
+		return m.LastError()
+	case creditpurchaseretry.FieldAlertAttempts:
+		return m.AlertAttempts()
+	case creditpurchaseretry.FieldNextAlertAt:
+		return m.NextAlertAt()
+	case creditpurchaseretry.FieldAlertedAt:
+		return m.AlertedAt()
+	case creditpurchaseretry.FieldCreatedAt:
+		return m.CreatedAt()
+	case creditpurchaseretry.FieldUpdatedAt:
+		return m.UpdatedAt()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *CreditPurchaseRetryMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case creditpurchaseretry.FieldTenantID:
+		return m.OldTenantID(ctx)
+	case creditpurchaseretry.FieldIntentID:
+		return m.OldIntentID(ctx)
+	case creditpurchaseretry.FieldStatus:
+		return m.OldStatus(ctx)
+	case creditpurchaseretry.FieldAttempts:
+		return m.OldAttempts(ctx)
+	case creditpurchaseretry.FieldNextAttemptAt:
+		return m.OldNextAttemptAt(ctx)
+	case creditpurchaseretry.FieldLastError:
+		return m.OldLastError(ctx)
+	case creditpurchaseretry.FieldAlertAttempts:
+		return m.OldAlertAttempts(ctx)
+	case creditpurchaseretry.FieldNextAlertAt:
+		return m.OldNextAlertAt(ctx)
+	case creditpurchaseretry.FieldAlertedAt:
+		return m.OldAlertedAt(ctx)
+	case creditpurchaseretry.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	case creditpurchaseretry.FieldUpdatedAt:
+		return m.OldUpdatedAt(ctx)
+	}
+	return nil, fmt.Errorf("unknown CreditPurchaseRetry field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *CreditPurchaseRetryMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case creditpurchaseretry.FieldTenantID:
+		v, ok := value.(uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTenantID(v)
+		return nil
+	case creditpurchaseretry.FieldIntentID:
+		v, ok := value.(uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetIntentID(v)
+		return nil
+	case creditpurchaseretry.FieldStatus:
+		v, ok := value.(creditpurchaseretry.Status)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetStatus(v)
+		return nil
+	case creditpurchaseretry.FieldAttempts:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAttempts(v)
+		return nil
+	case creditpurchaseretry.FieldNextAttemptAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetNextAttemptAt(v)
+		return nil
+	case creditpurchaseretry.FieldLastError:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLastError(v)
+		return nil
+	case creditpurchaseretry.FieldAlertAttempts:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAlertAttempts(v)
+		return nil
+	case creditpurchaseretry.FieldNextAlertAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetNextAlertAt(v)
+		return nil
+	case creditpurchaseretry.FieldAlertedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAlertedAt(v)
+		return nil
+	case creditpurchaseretry.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	case creditpurchaseretry.FieldUpdatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpdatedAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown CreditPurchaseRetry field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *CreditPurchaseRetryMutation) AddedFields() []string {
+	var fields []string
+	if m.addattempts != nil {
+		fields = append(fields, creditpurchaseretry.FieldAttempts)
+	}
+	if m.addalert_attempts != nil {
+		fields = append(fields, creditpurchaseretry.FieldAlertAttempts)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *CreditPurchaseRetryMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case creditpurchaseretry.FieldAttempts:
+		return m.AddedAttempts()
+	case creditpurchaseretry.FieldAlertAttempts:
+		return m.AddedAlertAttempts()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *CreditPurchaseRetryMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case creditpurchaseretry.FieldAttempts:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddAttempts(v)
+		return nil
+	case creditpurchaseretry.FieldAlertAttempts:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddAlertAttempts(v)
+		return nil
+	}
+	return fmt.Errorf("unknown CreditPurchaseRetry numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *CreditPurchaseRetryMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(creditpurchaseretry.FieldNextAttemptAt) {
+		fields = append(fields, creditpurchaseretry.FieldNextAttemptAt)
+	}
+	if m.FieldCleared(creditpurchaseretry.FieldNextAlertAt) {
+		fields = append(fields, creditpurchaseretry.FieldNextAlertAt)
+	}
+	if m.FieldCleared(creditpurchaseretry.FieldAlertedAt) {
+		fields = append(fields, creditpurchaseretry.FieldAlertedAt)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *CreditPurchaseRetryMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *CreditPurchaseRetryMutation) ClearField(name string) error {
+	switch name {
+	case creditpurchaseretry.FieldNextAttemptAt:
+		m.ClearNextAttemptAt()
+		return nil
+	case creditpurchaseretry.FieldNextAlertAt:
+		m.ClearNextAlertAt()
+		return nil
+	case creditpurchaseretry.FieldAlertedAt:
+		m.ClearAlertedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown CreditPurchaseRetry nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *CreditPurchaseRetryMutation) ResetField(name string) error {
+	switch name {
+	case creditpurchaseretry.FieldTenantID:
+		m.ResetTenantID()
+		return nil
+	case creditpurchaseretry.FieldIntentID:
+		m.ResetIntentID()
+		return nil
+	case creditpurchaseretry.FieldStatus:
+		m.ResetStatus()
+		return nil
+	case creditpurchaseretry.FieldAttempts:
+		m.ResetAttempts()
+		return nil
+	case creditpurchaseretry.FieldNextAttemptAt:
+		m.ResetNextAttemptAt()
+		return nil
+	case creditpurchaseretry.FieldLastError:
+		m.ResetLastError()
+		return nil
+	case creditpurchaseretry.FieldAlertAttempts:
+		m.ResetAlertAttempts()
+		return nil
+	case creditpurchaseretry.FieldNextAlertAt:
+		m.ResetNextAlertAt()
+		return nil
+	case creditpurchaseretry.FieldAlertedAt:
+		m.ResetAlertedAt()
+		return nil
+	case creditpurchaseretry.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	case creditpurchaseretry.FieldUpdatedAt:
+		m.ResetUpdatedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown CreditPurchaseRetry field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *CreditPurchaseRetryMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *CreditPurchaseRetryMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *CreditPurchaseRetryMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *CreditPurchaseRetryMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *CreditPurchaseRetryMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *CreditPurchaseRetryMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *CreditPurchaseRetryMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown CreditPurchaseRetry unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *CreditPurchaseRetryMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown CreditPurchaseRetry edge %s", name)
 }
 
 // CustomAddonMutation represents an operation that mutates the CustomAddon nodes in the graph.

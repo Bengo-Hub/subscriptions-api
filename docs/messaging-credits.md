@@ -129,6 +129,9 @@ Tenant facing:
 Platform owner:
 
 * `POST /api/v1/admin/tenants/{tenant_id}/credits/{service}/grant` adds units without a payment.
+* `POST /api/v1/admin/tenants/{tenant_id}/credits/purchases/{intent_id}/grant` grants a paid purchase the reconcile job gave
+  up on. It asks Treasury for the payment and uses the payment's own key, so a repeat or a later confirm adds nothing, and it
+  clears the purchase. Use it for a failed purchase, never the units grant above: a later confirm would add those again.
 * `GET /api/v1/admin/credits/tenants` lists who holds what. See the next section.
 * `GET /api/v1/admin/credits/overview` gives platform totals per service.
 * `GET` and `PUT /api/v1/admin/credits/settings` read and change the messaging settings.
@@ -218,21 +221,29 @@ A paid purchase is granted by the `treasury.payment.succeeded` consumer, or at o
 failed on every JetStream delivery waited for someone to grant it by hand. Now the consumer queues every failed grant
 for `jobs.StartPurchaseReconcileJob`:
 
-* The queue is the tenant subscription's metadata key `credit_purchase_reconcile`, one entry per intent with its
-  status, attempts, next attempt time and last error. Every change is one jsonb statement, so the consumer and the job
-  never overwrite each other. Queueing an intent again keeps its first entry.
+* The queue is the table `credit_purchase_retries`, one row per tenant and intent with its status, attempts, next attempt
+  time and last error (for support, never sent to the tenant). Queueing an intent again keeps its first row. My first
+  version kept it in the tenant subscription's metadata, where other code saving the whole object could drop a purchase;
+  the migrator and the start of every job run move anything queued there (`MovePurchaseRetriesToTable`).
+* Each purchase is claimed with `FOR UPDATE SKIP LOCKED` and a 10 minute lease, and the attempt is counted at the claim, so
+  a pod that dies uses up an attempt instead of retrying forever.
 * The job ticks every 10 minutes on every replica and `ClaimPeriod` lets one of them run. A run retries at most 50 due
   purchases, oldest first, each with a 30 second budget, inside a 5 minute run budget.
 * Each purchase has its own backoff: 5 minutes doubling to a 6 hour cap with equal jitter (`platform/backoff`), 8
-  attempts in all (about a day and a half). Then it is marked `failed` and logged as an error for support.
-* The grant is `FulfilIntent`, keyed `intent:<id>`, so a purchase the confirm route or a late redelivery already granted
-  is simply cleared.
+  attempts in all (about 5 to 11 hours). Then it is marked `failed` and the platform admins get one alert.
+* The alert goes to the Slack webhook and email list in auth-api's `platform_alert_channels`, the email through
+  notifications-api (`NOTIFICATIONS_API_URL`). The row records it, so each purchase is alerted once. A failed send is
+  retried with the same backoff and attempt limit, then logged as an error. With neither channel set an
+  error is logged. `support_alerted` on the purchase issue is true only once the alert was recorded as sent.
+* The grant is `FulfilIntent`, keyed `intent:<id>`, so it never grants twice. Whichever path grants the purchase (the job,
+  the confirm route or a late redelivery) deletes its row, also after it was marked `failed`.
 * Platform settings in `service_configs` (no tenant): `credits.purchase_reconcile.max_attempts` (at most 50),
   `credits.purchase_reconcile.retry_base_minutes` and `credits.purchase_reconcile.retry_cap_minutes`.
 * `GET /api/v1/credits` returns `purchase_issues`, and the MarketFlow billing page shows a notice while a purchase is
   retrying or failed, telling the tenant not to pay again.
 
-Code: `internal/modules/credits/reconcile.go`; the give-up path is tested in `reconcile_test.go`.
+Code: `internal/modules/credits/reconcile.go`. The queue, claim, backoff, give-up and confirm paths are tested against
+Postgres in `reconcile_db_test.go`, which is skipped without `TEST_DATABASE_URL`.
 
 ## Moving old balances
 

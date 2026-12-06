@@ -3,34 +3,26 @@ package credits
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
+	entmigrate "github.com/bengobox/subscription-service/internal/ent/migrate"
 	"github.com/bengobox/subscription-service/internal/ent/serviceconfig"
 	"github.com/bengobox/subscription-service/internal/platform/backoff"
 )
 
 // Purchase reconcile (owner, 2026-12-05 open item). A paid credit purchase is granted by the
-// treasury.payment.succeeded consumer, or at once by the confirm route the paying page calls. When
-// the consumer's grant fails, JetStream retries it a few times within minutes and then gives up,
-// and before this job a person had to grant the purchase by hand. Now every failed grant is queued
-// here and retried by one job run per interval under a cross-replica lock, with exponential backoff
-// and jitter, a bounded number of attempts and a visible failed state. FulfilIntent is idempotent
-// through the grant key intent:<id>, so a retry of a purchase the confirm route or a late
-// redelivery already granted changes nothing and simply clears the entry.
-//
-// The queue lives in the tenant subscription's metadata (key credit_purchase_reconcile, one entry
-// per intent), changed only by single-statement jsonb updates, so no table or column was added.
-
-// reconcileMetaKey is the tenant subscription metadata key holding the queue.
-const reconcileMetaKey = "credit_purchase_reconcile"
+// treasury.payment.succeeded consumer, or at once by the confirm route the paying page calls. A
+// grant that fails in the consumer is queued in credit_purchase_retries and retried by one job run
+// per interval, with exponential backoff and jitter, a bounded number of attempts and a visible
+// failed state. The grant is keyed intent:<id>, so a retry never grants twice, and any grant that
+// succeeds (the job, the confirm route or a redelivery) clears the row.
 
 // Purchase issue states.
 const (
@@ -38,15 +30,24 @@ const (
 	PurchaseFailed   = "failed"
 )
 
+// reconcileLease holds a claimed purchase while its attempt runs. It is longer than a whole job run
+// (jobs.purchaseReconcileTimeout), so only a purchase whose process died is claimed again.
+const reconcileLease = 10 * time.Minute
+
 // PurchaseIssue is a paid credit purchase whose grant has not gone through. The billing page shows
 // it: retrying (the job is on it) or failed (it gave up; support grants it by hand).
 type PurchaseIssue struct {
-	IntentID      string     `json:"intent_id"`
+	TenantID      uuid.UUID  `json:"-"`
+	IntentID      uuid.UUID  `json:"intent_id"`
 	Status        string     `json:"status"`
 	Attempts      int        `json:"attempts"`
 	NextAttemptAt *time.Time `json:"next_attempt_at,omitempty"`
-	LastError     string     `json:"last_error,omitempty"`
-	FirstSeenAt   time.Time  `json:"first_seen_at"`
+	// LastError is for support only: it can name internal services.
+	LastError   string    `json:"-"`
+	FirstSeenAt time.Time `json:"first_seen_at"`
+	// SupportAlerted is true only once the alert to the platform admins was recorded as sent, so
+	// the billing page never claims support knows when no alert went out.
+	SupportAlerted bool `json:"support_alerted"`
 }
 
 // ReconcileSettings pace the job. They come from platform service_configs rows
@@ -61,8 +62,7 @@ type ReconcileSettings struct {
 	AttemptTimeout time.Duration
 }
 
-// DefaultReconcileSettings: 8 attempts from 5 minutes doubling to a 6 hour cap is about a day
-// and a half of retries before the purchase is marked failed.
+// DefaultReconcileSettings: 8 attempts, from 5 minutes doubling to a 6 hour cap.
 var DefaultReconcileSettings = ReconcileSettings{
 	MaxAttempts: 8, RetryBase: 5 * time.Minute, RetryCap: 6 * time.Hour, Batch: 50, AttemptTimeout: 30 * time.Second,
 }
@@ -74,43 +74,34 @@ const (
 	ReconcileRetryCapKey    = "credits.purchase_reconcile.retry_cap_minutes"
 )
 
-// reconcileStore keeps the queue; sqlReconcileStore is the real one, tests use a map.
-type reconcileStore interface {
-	// Add queues the intent unless it is queued already (an existing entry keeps its attempts).
-	Add(ctx context.Context, tenantID uuid.UUID, issue PurchaseIssue) error
-	Put(ctx context.Context, tenantID uuid.UUID, issue PurchaseIssue) error
-	Remove(ctx context.Context, tenantID uuid.UUID, intentID string) error
-	All(ctx context.Context) (map[uuid.UUID][]PurchaseIssue, error)
-	ForTenant(ctx context.Context, tenantID uuid.UUID) ([]PurchaseIssue, error)
+// FulfilIntent grants what a settled intent bought and clears it from the reconcile queue. Safe to
+// call twice for the same intent. Only a paid credit_purchase intent for at least the offer's price
+// grants anything.
+func (s *Service) FulfilIntent(ctx context.Context, tenantID, intentID uuid.UUID) error {
+	if err := s.grantSettledIntent(ctx, tenantID, intentID); err != nil {
+		return err
+	}
+	// The credits are in. A row that could not be cleared is cleared by the next reconcile run.
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.reconcile().remove(cctx, tenantID, intentID); err != nil {
+		s.log.Warn("granted credit purchase not cleared from the reconcile queue",
+			zap.String("tenant_id", tenantID.String()), zap.String("intent_id", intentID.String()), zap.Error(err))
+	}
+	return nil
 }
 
 // QueueFulfilRetry queues a paid purchase whose grant failed, for the reconcile job. The first
-// retry waits the base delay, so the consumer's own redeliveries go first.
+// retry waits the base delay, so the consumer's own redeliveries go first. Queueing it again keeps
+// the first row and its attempts.
 func (s *Service) QueueFulfilRetry(ctx context.Context, tenantID, intentID uuid.UUID, cause error) error {
 	set := s.reconcileSettings(ctx)
-	now := time.Now().UTC()
-	next := now.Add(backoff.Delay(1, set.RetryBase, set.RetryCap))
-	msg := ""
-	if cause != nil {
-		msg = clipError(cause.Error())
-	}
-	return s.reconcile().Add(ctx, tenantID, PurchaseIssue{
-		IntentID: intentID.String(), Status: PurchaseRetrying, NextAttemptAt: &next, LastError: msg, FirstSeenAt: now,
-	})
+	return s.reconcile().add(ctx, tenantID, intentID, time.Now().UTC().Add(backoff.Delay(1, set.RetryBase, set.RetryCap)), errText(cause))
 }
 
-// PurchaseIssues are the tenant's queued purchases, oldest first, for GET /credits. The stored
-// error is left out: it can name internal services and is for support only.
+// PurchaseIssues are the tenant's queued purchases, oldest first, for GET /credits.
 func (s *Service) PurchaseIssues(ctx context.Context, tenantID uuid.UUID) ([]PurchaseIssue, error) {
-	out, err := s.reconcile().ForTenant(ctx, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	for i := range out {
-		out[i].LastError = ""
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].FirstSeenAt.Before(out[j].FirstSeenAt) })
-	return out, nil
+	return s.reconcile().forTenant(ctx, tenantID)
 }
 
 // ReconcileResult counts one run.
@@ -118,112 +109,102 @@ type ReconcileResult struct {
 	Tried, Granted, Retrying, Failed int
 }
 
-// RunPurchaseReconcile retries the due purchases once each, at most Batch of them. The caller
-// holds the cross-replica lock (jobs.StartPurchaseReconcileJob).
+// RunPurchaseReconcile retries the due purchases, at most Batch of them, each claimed on its own,
+// then tells the platform admins about the ones that gave up.
 func (s *Service) RunPurchaseReconcile(ctx context.Context, now time.Time) (ReconcileResult, error) {
-	return runReconcile(ctx, s.log, s.reconcile(), s.reconcileSettings(ctx), now, s.FulfilIntent)
+	// A pod of the version that queued in metadata can still do so during a rolling deploy, after
+	// the migrator's move, so each run moves what it finds. A failure never holds back the queue.
+	if err := entmigrate.MovePurchaseRetriesToTable(ctx, s.wallets.DB()); err != nil {
+		s.log.Error("purchases queued in subscription metadata not moved", zap.Error(err))
+	}
+	set := s.reconcileSettings(ctx)
+	res, err := s.runReconcile(ctx, now, set)
+	return res, errors.Join(err, s.sendPurchaseAlerts(ctx, now, set))
 }
 
-type fulfilFunc func(ctx context.Context, tenantID, intentID uuid.UUID) error
-
-func runReconcile(ctx context.Context, log *zap.Logger, store reconcileStore, set ReconcileSettings, now time.Time, fulfil fulfilFunc) (ReconcileResult, error) {
+func (s *Service) runReconcile(ctx context.Context, now time.Time, set ReconcileSettings) (ReconcileResult, error) {
 	var res ReconcileResult
-	all, err := store.All(ctx)
+	store := s.reconcile()
+	// A purchase whose process died during its last attempt has no attempts left and no result.
+	dead, err := store.failExhausted(ctx, now, set.MaxAttempts)
 	if err != nil {
 		return res, err
 	}
-	type due struct {
-		tenant uuid.UUID
-		issue  PurchaseIssue
+	for _, is := range dead {
+		res.Failed++
+		s.logGaveUp(is, set, errors.New("the last attempt did not finish"))
 	}
-	var queue []due
-	for tid, issues := range all {
-		for _, is := range issues {
-			if is.Status == PurchaseRetrying && (is.NextAttemptAt == nil || !is.NextAttemptAt.After(now)) {
-				queue = append(queue, due{tid, is})
-			}
-		}
-	}
-	// Longest waiting first, then at most Batch.
-	sort.Slice(queue, func(i, j int) bool { return queue[i].issue.FirstSeenAt.Before(queue[j].issue.FirstSeenAt) })
-	if len(queue) > set.Batch {
-		queue = queue[:set.Batch]
-	}
-	for _, d := range queue {
-		if ctx.Err() != nil {
-			return res, ctx.Err()
-		}
-		intentID, perr := uuid.Parse(d.issue.IntentID)
-		if perr != nil {
-			_ = store.Remove(ctx, d.tenant, d.issue.IntentID)
-			continue
+	for res.Tried < set.Batch {
+		is, ok, err := store.claim(ctx, now, now.Add(reconcileLease), set.MaxAttempts)
+		if err != nil || !ok {
+			return res, err
 		}
 		res.Tried++
 		actx, cancel := context.WithTimeout(ctx, set.AttemptTimeout)
-		ferr := fulfil(actx, d.tenant, intentID)
+		ferr := s.FulfilIntent(actx, is.TenantID, is.IntentID)
 		cancel()
-		next, granted := nextIssueState(d.issue, ferr, now, set)
-		fields := []zap.Field{zap.String("tenant_id", d.tenant.String()), zap.String("intent_id", d.issue.IntentID),
-			zap.Int("attempt", next.Attempts), zap.Int("max_attempts", set.MaxAttempts)}
-		switch {
-		case granted:
+		if ferr == nil {
 			res.Granted++
-			log.Info("credit purchase granted by the reconcile job", fields...)
-			if err := store.Remove(ctx, d.tenant, d.issue.IntentID); err != nil {
-				log.Warn("could not clear a granted purchase from the reconcile queue", append(fields, zap.Error(err))...)
-			}
+			s.log.Info("credit purchase granted by the reconcile job", issueFields(is, set)...)
 			continue
-		case next.Status == PurchaseFailed:
-			res.Failed++
-			log.Error("credit purchase grant gave up after its last attempt; grant it by hand", append(fields, zap.Error(ferr))...)
-		default:
-			res.Retrying++
-			log.Warn("credit purchase grant failed, retrying later", append(fields, zap.Timep("next_attempt_at", next.NextAttemptAt), zap.Error(ferr))...)
 		}
-		if err := store.Put(ctx, d.tenant, next); err != nil {
-			return res, fmt.Errorf("save reconcile state: %w", err)
+		is = afterFailure(is, ferr, now, set)
+		if is.Status == PurchaseFailed {
+			res.Failed++
+			s.logGaveUp(is, set, ferr)
+		} else {
+			res.Retrying++
+			s.log.Warn("credit purchase grant failed, retrying later",
+				append(issueFields(is, set), zap.Timep("next_attempt_at", is.NextAttemptAt), zap.Error(ferr))...)
+		}
+		// Saved even when the run was cancelled during the attempt.
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		err = store.save(sctx, is, now)
+		cancel()
+		if err != nil {
+			return res, err
 		}
 	}
 	return res, nil
 }
 
-// nextIssueState is the entry after one attempt: granted (cleared), retrying after an exponential,
-// jittered delay, or failed once MaxAttempts attempts were used.
-func nextIssueState(is PurchaseIssue, err error, now time.Time, set ReconcileSettings) (PurchaseIssue, bool) {
-	if err == nil {
-		return is, true
-	}
-	is.Attempts++
-	is.LastError = clipError(err.Error())
+func issueFields(is PurchaseIssue, set ReconcileSettings) []zap.Field {
+	return []zap.Field{zap.String("tenant_id", is.TenantID.String()), zap.String("intent_id", is.IntentID.String()),
+		zap.Int("attempt", is.Attempts), zap.Int("max_attempts", set.MaxAttempts)}
+}
+
+func (s *Service) logGaveUp(is PurchaseIssue, set ReconcileSettings, err error) {
+	s.log.Error("credit purchase grant gave up after its last attempt; a platform admin must grant it", append(issueFields(is, set), zap.Error(err))...)
+}
+
+// afterFailure is a claimed purchase after its attempt failed: retrying after an exponential,
+// jittered delay, or failed once every attempt is used. The claim already counted the attempt.
+func afterFailure(is PurchaseIssue, err error, now time.Time, set ReconcileSettings) PurchaseIssue {
+	is.LastError = errText(err)
 	if is.Attempts >= set.MaxAttempts {
 		is.Status, is.NextAttemptAt = PurchaseFailed, nil
-		return is, false
+		return is
 	}
 	next := now.Add(backoff.Delay(is.Attempts+1, set.RetryBase, set.RetryCap))
 	is.Status, is.NextAttemptAt = PurchaseRetrying, &next
-	return is, false
+	return is
 }
 
-func clipError(s string) string {
-	if len(s) > 300 {
-		return s[:300]
+// errText is err as Postgres text: at most 300 bytes, valid UTF-8 and no NUL.
+func errText(err error) string {
+	if err == nil {
+		return ""
 	}
-	return s
-}
-
-func (s *Service) reconcile() reconcileStore {
-	if s.reconcileStore != nil {
-		return s.reconcileStore
+	t := err.Error()
+	if len(t) > 300 {
+		t = t[:300]
 	}
-	return sqlReconcileStore{db: s.wallets.DB()}
+	return strings.ReplaceAll(strings.ToValidUTF8(t, ""), "\x00", "")
 }
 
 // reconcileSettings reads the platform settings, falling back to the defaults per value.
 func (s *Service) reconcileSettings(ctx context.Context) ReconcileSettings {
 	set := DefaultReconcileSettings
-	if s.orm == nil {
-		return set
-	}
 	read := func(key string) (int, bool) {
 		cfg, err := s.orm.ServiceConfig.Query().
 			Where(serviceconfig.ConfigKeyEQ(key), serviceconfig.TenantIDIsNil()).Only(ctx)
@@ -248,102 +229,104 @@ func (s *Service) reconcileSettings(ctx context.Context) ReconcileSettings {
 	return set
 }
 
-// sqlReconcileStore keeps the queue in tenant_subscriptions.metadata with single jsonb statements,
-// so two replicas or the consumer and the job never overwrite each other's entries.
-type sqlReconcileStore struct{ db *sql.DB }
+func (s *Service) reconcile() reconcileStore { return reconcileStore{db: s.wallets.DB()} }
+
+// reconcileStore is the queue in credit_purchase_retries. Each change is one statement.
+type reconcileStore struct{ db *sql.DB }
 
 var errNoLedgerDB = errors.New("credit ledger database not configured")
 
-func (st sqlReconcileStore) Add(ctx context.Context, tenantID uuid.UUID, is PurchaseIssue) error {
+const issueColumns = `r.tenant_id, r.intent_id, r.status, r.attempts, r.next_attempt_at, r.last_error, r.created_at, r.alerted_at IS NOT NULL`
+
+func (st reconcileStore) add(ctx context.Context, tenantID, intentID uuid.UUID, next time.Time, lastError string) error {
 	if st.db == nil {
 		return errNoLedgerDB
 	}
-	b, err := json.Marshal(is)
-	if err != nil {
-		return err
+	if _, err := st.db.ExecContext(ctx, `
+		INSERT INTO credit_purchase_retries
+			(id, tenant_id, intent_id, status, attempts, next_attempt_at, last_error, alert_attempts, created_at, updated_at)
+		VALUES ($1, $2, $3, 'retrying', 0, $4, $5, 0, now(), now())
+		ON CONFLICT (tenant_id, intent_id) DO NOTHING`, uuid.New(), tenantID, intentID, next, lastError); err != nil {
+		return fmt.Errorf("queue credit purchase retry: %w", err)
 	}
-	_, err = st.db.ExecContext(ctx, `
-		UPDATE tenant_subscriptions
-		SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{`+reconcileMetaKey+`}',
-			COALESCE(metadata->'`+reconcileMetaKey+`', '{}'::jsonb)
-			|| jsonb_build_object($2::text, COALESCE(metadata->'`+reconcileMetaKey+`'->$2::text, $3::jsonb)), true)
-		WHERE tenant_id = $1`, tenantID, is.IntentID, string(b))
-	return err
+	return nil
 }
 
-func (st sqlReconcileStore) Put(ctx context.Context, tenantID uuid.UUID, is PurchaseIssue) error {
+// claim takes the longest waiting due purchase, counts the attempt and holds it until lease. A row
+// another replica is claiming is skipped, so no purchase is tried by two at once.
+func (st reconcileStore) claim(ctx context.Context, now, lease time.Time, maxAttempts int) (PurchaseIssue, bool, error) {
+	out, err := st.query(ctx, `
+		WITH due AS (
+			SELECT id FROM credit_purchase_retries
+			WHERE status = 'retrying' AND attempts < $3 AND next_attempt_at <= $1
+			ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED
+		)
+		UPDATE credit_purchase_retries r SET attempts = r.attempts + 1, next_attempt_at = $2, updated_at = now()
+		FROM due WHERE r.id = due.id
+		RETURNING `+issueColumns, now, lease, maxAttempts)
+	if err != nil || len(out) == 0 {
+		return PurchaseIssue{}, false, err
+	}
+	return out[0], true, nil
+}
+
+// failExhausted marks failed the purchases with no attempts left whose last claim ran out.
+func (st reconcileStore) failExhausted(ctx context.Context, now time.Time, maxAttempts int) ([]PurchaseIssue, error) {
+	return st.query(ctx, `
+		UPDATE credit_purchase_retries r SET status = 'failed', next_attempt_at = NULL, next_alert_at = $1, updated_at = now()
+		WHERE r.status = 'retrying' AND r.attempts >= $2 AND r.next_attempt_at <= $1
+		RETURNING `+issueColumns, now, maxAttempts)
+}
+
+// save writes a claimed purchase's result. It never brings back a row a grant cleared meanwhile,
+// and the attempt number keeps a late result from overwriting a newer claim. A failed purchase's
+// alert is due at once (now).
+func (st reconcileStore) save(ctx context.Context, is PurchaseIssue, now time.Time) error {
 	if st.db == nil {
 		return errNoLedgerDB
 	}
-	b, err := json.Marshal(is)
-	if err != nil {
-		return err
+	var alertAt *time.Time
+	if is.Status == PurchaseFailed {
+		alertAt = &now
 	}
-	_, err = st.db.ExecContext(ctx, `
-		UPDATE tenant_subscriptions
-		SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{`+reconcileMetaKey+`}',
-			COALESCE(metadata->'`+reconcileMetaKey+`', '{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb), true)
-		WHERE tenant_id = $1`, tenantID, is.IntentID, string(b))
-	return err
+	if _, err := st.db.ExecContext(ctx, `
+		UPDATE credit_purchase_retries
+		SET status = $4, next_attempt_at = $5, last_error = $6, next_alert_at = $7, updated_at = now()
+		WHERE tenant_id = $1 AND intent_id = $2 AND attempts = $3 AND status = 'retrying'`,
+		is.TenantID, is.IntentID, is.Attempts, is.Status, is.NextAttemptAt, is.LastError, alertAt); err != nil {
+		return fmt.Errorf("save credit purchase retry: %w", err)
+	}
+	return nil
 }
 
-func (st sqlReconcileStore) Remove(ctx context.Context, tenantID uuid.UUID, intentID string) error {
+func (st reconcileStore) remove(ctx context.Context, tenantID, intentID uuid.UUID) error {
 	if st.db == nil {
 		return errNoLedgerDB
 	}
-	_, err := st.db.ExecContext(ctx, `
-		UPDATE tenant_subscriptions SET metadata = metadata #- ARRAY['`+reconcileMetaKey+`', $2::text]
-		WHERE tenant_id = $1 AND metadata->'`+reconcileMetaKey+`'->$2::text IS NOT NULL`, tenantID, intentID)
+	_, err := st.db.ExecContext(ctx, `DELETE FROM credit_purchase_retries WHERE tenant_id = $1 AND intent_id = $2`, tenantID, intentID)
 	return err
 }
 
-func (st sqlReconcileStore) All(ctx context.Context) (map[uuid.UUID][]PurchaseIssue, error) {
+func (st reconcileStore) forTenant(ctx context.Context, tenantID uuid.UUID) ([]PurchaseIssue, error) {
+	return st.query(ctx, `SELECT `+issueColumns+` FROM credit_purchase_retries r WHERE r.tenant_id = $1 ORDER BY r.created_at`, tenantID)
+}
+
+func (st reconcileStore) query(ctx context.Context, q string, args ...any) ([]PurchaseIssue, error) {
 	if st.db == nil {
 		return nil, errNoLedgerDB
 	}
-	rows, err := st.db.QueryContext(ctx, `
-		SELECT tenant_id, metadata->'`+reconcileMetaKey+`' FROM tenant_subscriptions
-		WHERE metadata->'`+reconcileMetaKey+`' IS NOT NULL AND metadata->'`+reconcileMetaKey+`' <> '{}'::jsonb`)
+	rows, err := st.db.QueryContext(ctx, q, args...)
 	if err != nil {
-		return nil, fmt.Errorf("read reconcile queue: %w", err)
+		return nil, fmt.Errorf("credit purchase retries: %w", err)
 	}
 	defer rows.Close()
-	out := map[uuid.UUID][]PurchaseIssue{}
+	var out []PurchaseIssue
 	for rows.Next() {
-		var tid uuid.UUID
-		var raw []byte
-		if err := rows.Scan(&tid, &raw); err != nil {
-			return nil, err
+		var is PurchaseIssue
+		if err := rows.Scan(&is.TenantID, &is.IntentID, &is.Status, &is.Attempts, &is.NextAttemptAt, &is.LastError, &is.FirstSeenAt, &is.SupportAlerted); err != nil {
+			return nil, fmt.Errorf("credit purchase retries: %w", err)
 		}
-		out[tid] = decodeIssues(raw)
-	}
-	return out, rows.Err()
-}
-
-func (st sqlReconcileStore) ForTenant(ctx context.Context, tenantID uuid.UUID) ([]PurchaseIssue, error) {
-	if st.db == nil {
-		return nil, errNoLedgerDB
-	}
-	var raw []byte
-	err := st.db.QueryRowContext(ctx, `SELECT metadata->'`+reconcileMetaKey+`' FROM tenant_subscriptions WHERE tenant_id = $1`, tenantID).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read reconcile queue: %w", err)
-	}
-	return decodeIssues(raw), nil
-}
-
-func decodeIssues(raw []byte) []PurchaseIssue {
-	var m map[string]PurchaseIssue
-	if len(raw) == 0 || json.Unmarshal(raw, &m) != nil {
-		return nil
-	}
-	out := make([]PurchaseIssue, 0, len(m))
-	for id, is := range m {
-		is.IntentID = id
 		out = append(out, is)
 	}
-	return out
+	return out, rows.Err()
 }

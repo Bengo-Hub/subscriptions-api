@@ -16,6 +16,7 @@ import (
 	"github.com/bengobox/subscription-service/internal/ent/apitokenwallet"
 	"github.com/bengobox/subscription-service/internal/ent/bundle"
 	"github.com/bengobox/subscription-service/internal/ent/coupon"
+	"github.com/bengobox/subscription-service/internal/ent/creditpurchaseretry"
 	"github.com/bengobox/subscription-service/internal/ent/customaddon"
 	"github.com/bengobox/subscription-service/internal/ent/emaillicense"
 	"github.com/bengobox/subscription-service/internal/ent/emailplan"
@@ -108,6 +109,7 @@ func checkColumn(t, c string) error {
 			apitokenwallet.Table:                apitokenwallet.ValidColumn,
 			bundle.Table:                        bundle.ValidColumn,
 			coupon.Table:                        coupon.ValidColumn,
+			creditpurchaseretry.Table:           creditpurchaseretry.ValidColumn,
 			customaddon.Table:                   customaddon.ValidColumn,
 			emaillicense.Table:                  emaillicense.ValidColumn,
 			emailplan.Table:                     emailplan.ValidColumn,

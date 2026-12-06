@@ -18,6 +18,9 @@ type Bundle func(*sql.Selector)
 // Coupon is the predicate function for coupon builders.
 type Coupon func(*sql.Selector)
 
+// CreditPurchaseRetry is the predicate function for creditpurchaseretry builders.
+type CreditPurchaseRetry func(*sql.Selector)
+
 // CustomAddon is the predicate function for customaddon builders.
 type CustomAddon func(*sql.Selector)
 

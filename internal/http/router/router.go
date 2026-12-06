@@ -464,6 +464,8 @@ func New(
 				// Platform admin: add SMS, WhatsApp or AI credit units to a tenant without a payment
 				if creditsHandler != nil {
 					r.With(requirePlatformOwner).Post("/admin/tenants/{tenant_id}/credits/{service}/grant", creditsHandler.AdminGrant)
+					// Platform admin: grant a paid purchase the reconcile job gave up on, under the payment's own key
+					r.With(requirePlatformOwner).Post("/admin/tenants/{tenant_id}/credits/purchases/{intent_id}/grant", creditsHandler.AdminGrantPurchase)
 					// Platform admin: who holds balances, tiers and overage, platform totals, and the
 					// messaging settings.
 					r.Route("/admin/credits", func(r chi.Router) {

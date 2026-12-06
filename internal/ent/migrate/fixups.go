@@ -44,6 +44,41 @@ func MoveWhatsAppToCategories(ctx context.Context, db *sql.DB) error {
 	return tx.Commit()
 }
 
+// MovePurchaseRetriesToTable moves credit purchases queued in tenant_subscriptions.metadata
+// (credit_purchase_reconcile, 2026-12-06) into credit_purchase_retries and removes the key. The
+// rows are locked first, so a pod of the old version cannot queue one between the copy and the
+// removal. Idempotent. Run it after Schema.Create, under the migration advisory lock; the reconcile
+// job also runs it, because an old pod can queue one after the migrator is done.
+func MovePurchaseRetriesToTable(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("purchase retry move: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, stmt := range []string{
+		`SELECT id FROM tenant_subscriptions WHERE metadata->'credit_purchase_reconcile' IS NOT NULL ORDER BY id FOR UPDATE`,
+		`INSERT INTO credit_purchase_retries
+			(id, tenant_id, intent_id, status, attempts, next_attempt_at, last_error, alert_attempts, next_alert_at, created_at, updated_at)
+		SELECT gen_random_uuid(), ts.tenant_id, e.key::uuid,
+			CASE WHEN e.value->>'status' = 'failed' THEN 'failed' ELSE 'retrying' END,
+			COALESCE((e.value->>'attempts')::int, 0),
+			CASE WHEN e.value->>'status' = 'failed' THEN NULL ELSE COALESCE((e.value->>'next_attempt_at')::timestamptz, now()) END,
+			COALESCE(e.value->>'last_error', ''), 0, CASE WHEN e.value->>'status' = 'failed' THEN now() END,
+			COALESCE((e.value->>'first_seen_at')::timestamptz, now()), now()
+		FROM tenant_subscriptions ts
+		CROSS JOIN LATERAL jsonb_each(ts.metadata->'credit_purchase_reconcile') e
+		WHERE ts.metadata->'credit_purchase_reconcile' IS NOT NULL
+		ON CONFLICT (tenant_id, intent_id) DO NOTHING`,
+		`UPDATE tenant_subscriptions SET metadata = metadata - 'credit_purchase_reconcile'
+		WHERE metadata->'credit_purchase_reconcile' IS NOT NULL`,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("purchase retry move: %w", err)
+		}
+	}
+	return tx.Commit()
+}
+
 // DropLegacyIndexes drops indexes that no longer exist in the ent schema. Run it after
 // Schema.Create, on the same connection that holds the migration advisory lock.
 func DropLegacyIndexes(ctx context.Context, db *sql.DB) error {

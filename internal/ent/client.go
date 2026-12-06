@@ -20,6 +20,7 @@ import (
 	"github.com/bengobox/subscription-service/internal/ent/apitokenwallet"
 	"github.com/bengobox/subscription-service/internal/ent/bundle"
 	"github.com/bengobox/subscription-service/internal/ent/coupon"
+	"github.com/bengobox/subscription-service/internal/ent/creditpurchaseretry"
 	"github.com/bengobox/subscription-service/internal/ent/customaddon"
 	"github.com/bengobox/subscription-service/internal/ent/emaillicense"
 	"github.com/bengobox/subscription-service/internal/ent/emailplan"
@@ -63,6 +64,8 @@ type Client struct {
 	Bundle *BundleClient
 	// Coupon is the client for interacting with the Coupon builders.
 	Coupon *CouponClient
+	// CreditPurchaseRetry is the client for interacting with the CreditPurchaseRetry builders.
+	CreditPurchaseRetry *CreditPurchaseRetryClient
 	// CustomAddon is the client for interacting with the CustomAddon builders.
 	CustomAddon *CustomAddonClient
 	// EmailLicense is the client for interacting with the EmailLicense builders.
@@ -134,6 +137,7 @@ func (c *Client) init() {
 	c.ApiTokenWallet = NewApiTokenWalletClient(c.config)
 	c.Bundle = NewBundleClient(c.config)
 	c.Coupon = NewCouponClient(c.config)
+	c.CreditPurchaseRetry = NewCreditPurchaseRetryClient(c.config)
 	c.CustomAddon = NewCustomAddonClient(c.config)
 	c.EmailLicense = NewEmailLicenseClient(c.config)
 	c.EmailPlan = NewEmailPlanClient(c.config)
@@ -258,6 +262,7 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		ApiTokenWallet:                NewApiTokenWalletClient(cfg),
 		Bundle:                        NewBundleClient(cfg),
 		Coupon:                        NewCouponClient(cfg),
+		CreditPurchaseRetry:           NewCreditPurchaseRetryClient(cfg),
 		CustomAddon:                   NewCustomAddonClient(cfg),
 		EmailLicense:                  NewEmailLicenseClient(cfg),
 		EmailPlan:                     NewEmailPlanClient(cfg),
@@ -309,6 +314,7 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		ApiTokenWallet:                NewApiTokenWalletClient(cfg),
 		Bundle:                        NewBundleClient(cfg),
 		Coupon:                        NewCouponClient(cfg),
+		CreditPurchaseRetry:           NewCreditPurchaseRetryClient(cfg),
 		CustomAddon:                   NewCustomAddonClient(cfg),
 		EmailLicense:                  NewEmailLicenseClient(cfg),
 		EmailPlan:                     NewEmailPlanClient(cfg),
@@ -366,11 +372,11 @@ func (c *Client) Close() error {
 // In order to add hooks to a specific client, call: `client.Node.Use(...)`.
 func (c *Client) Use(hooks ...Hook) {
 	for _, n := range []interface{ Use(...Hook) }{
-		c.ApiTokenTransaction, c.ApiTokenWallet, c.Bundle, c.Coupon, c.CustomAddon,
-		c.EmailLicense, c.EmailPlan, c.FeatureDefinition, c.OutboxEvent,
-		c.OverageCharge, c.PlanFeature, c.PlanPricingHistory, c.Product,
-		c.ProductSubscription, c.RateLimitConfig, c.RolePermission,
-		c.ServiceChargePlan, c.ServiceConfig, c.SubscriptionCredit,
+		c.ApiTokenTransaction, c.ApiTokenWallet, c.Bundle, c.Coupon,
+		c.CreditPurchaseRetry, c.CustomAddon, c.EmailLicense, c.EmailPlan,
+		c.FeatureDefinition, c.OutboxEvent, c.OverageCharge, c.PlanFeature,
+		c.PlanPricingHistory, c.Product, c.ProductSubscription, c.RateLimitConfig,
+		c.RolePermission, c.ServiceChargePlan, c.ServiceConfig, c.SubscriptionCredit,
 		c.SubscriptionCreditTransaction, c.SubscriptionPlan, c.SubscriptionsPermission,
 		c.SubscriptionsRole, c.SubscriptionsUser, c.SupportAgreement,
 		c.SupportFeeCycle, c.Tenant, c.TenantEmailDomain, c.TenantFeatureGrant,
@@ -384,11 +390,11 @@ func (c *Client) Use(hooks ...Hook) {
 // In order to add interceptors to a specific client, call: `client.Node.Intercept(...)`.
 func (c *Client) Intercept(interceptors ...Interceptor) {
 	for _, n := range []interface{ Intercept(...Interceptor) }{
-		c.ApiTokenTransaction, c.ApiTokenWallet, c.Bundle, c.Coupon, c.CustomAddon,
-		c.EmailLicense, c.EmailPlan, c.FeatureDefinition, c.OutboxEvent,
-		c.OverageCharge, c.PlanFeature, c.PlanPricingHistory, c.Product,
-		c.ProductSubscription, c.RateLimitConfig, c.RolePermission,
-		c.ServiceChargePlan, c.ServiceConfig, c.SubscriptionCredit,
+		c.ApiTokenTransaction, c.ApiTokenWallet, c.Bundle, c.Coupon,
+		c.CreditPurchaseRetry, c.CustomAddon, c.EmailLicense, c.EmailPlan,
+		c.FeatureDefinition, c.OutboxEvent, c.OverageCharge, c.PlanFeature,
+		c.PlanPricingHistory, c.Product, c.ProductSubscription, c.RateLimitConfig,
+		c.RolePermission, c.ServiceChargePlan, c.ServiceConfig, c.SubscriptionCredit,
 		c.SubscriptionCreditTransaction, c.SubscriptionPlan, c.SubscriptionsPermission,
 		c.SubscriptionsRole, c.SubscriptionsUser, c.SupportAgreement,
 		c.SupportFeeCycle, c.Tenant, c.TenantEmailDomain, c.TenantFeatureGrant,
@@ -409,6 +415,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.Bundle.mutate(ctx, m)
 	case *CouponMutation:
 		return c.Coupon.mutate(ctx, m)
+	case *CreditPurchaseRetryMutation:
+		return c.CreditPurchaseRetry.mutate(ctx, m)
 	case *CustomAddonMutation:
 		return c.CustomAddon.mutate(ctx, m)
 	case *EmailLicenseMutation:
@@ -1031,6 +1039,139 @@ func (c *CouponClient) mutate(ctx context.Context, m *CouponMutation) (Value, er
 		return (&CouponDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown Coupon mutation op: %q", m.Op())
+	}
+}
+
+// CreditPurchaseRetryClient is a client for the CreditPurchaseRetry schema.
+type CreditPurchaseRetryClient struct {
+	config
+}
+
+// NewCreditPurchaseRetryClient returns a client for the CreditPurchaseRetry from the given config.
+func NewCreditPurchaseRetryClient(c config) *CreditPurchaseRetryClient {
+	return &CreditPurchaseRetryClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `creditpurchaseretry.Hooks(f(g(h())))`.
+func (c *CreditPurchaseRetryClient) Use(hooks ...Hook) {
+	c.hooks.CreditPurchaseRetry = append(c.hooks.CreditPurchaseRetry, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `creditpurchaseretry.Intercept(f(g(h())))`.
+func (c *CreditPurchaseRetryClient) Intercept(interceptors ...Interceptor) {
+	c.inters.CreditPurchaseRetry = append(c.inters.CreditPurchaseRetry, interceptors...)
+}
+
+// Create returns a builder for creating a CreditPurchaseRetry entity.
+func (c *CreditPurchaseRetryClient) Create() *CreditPurchaseRetryCreate {
+	mutation := newCreditPurchaseRetryMutation(c.config, OpCreate)
+	return &CreditPurchaseRetryCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of CreditPurchaseRetry entities.
+func (c *CreditPurchaseRetryClient) CreateBulk(builders ...*CreditPurchaseRetryCreate) *CreditPurchaseRetryCreateBulk {
+	return &CreditPurchaseRetryCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *CreditPurchaseRetryClient) MapCreateBulk(slice any, setFunc func(*CreditPurchaseRetryCreate, int)) *CreditPurchaseRetryCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &CreditPurchaseRetryCreateBulk{err: fmt.Errorf("calling to CreditPurchaseRetryClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*CreditPurchaseRetryCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &CreditPurchaseRetryCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for CreditPurchaseRetry.
+func (c *CreditPurchaseRetryClient) Update() *CreditPurchaseRetryUpdate {
+	mutation := newCreditPurchaseRetryMutation(c.config, OpUpdate)
+	return &CreditPurchaseRetryUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *CreditPurchaseRetryClient) UpdateOne(_m *CreditPurchaseRetry) *CreditPurchaseRetryUpdateOne {
+	mutation := newCreditPurchaseRetryMutation(c.config, OpUpdateOne, withCreditPurchaseRetry(_m))
+	return &CreditPurchaseRetryUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *CreditPurchaseRetryClient) UpdateOneID(id uuid.UUID) *CreditPurchaseRetryUpdateOne {
+	mutation := newCreditPurchaseRetryMutation(c.config, OpUpdateOne, withCreditPurchaseRetryID(id))
+	return &CreditPurchaseRetryUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for CreditPurchaseRetry.
+func (c *CreditPurchaseRetryClient) Delete() *CreditPurchaseRetryDelete {
+	mutation := newCreditPurchaseRetryMutation(c.config, OpDelete)
+	return &CreditPurchaseRetryDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *CreditPurchaseRetryClient) DeleteOne(_m *CreditPurchaseRetry) *CreditPurchaseRetryDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *CreditPurchaseRetryClient) DeleteOneID(id uuid.UUID) *CreditPurchaseRetryDeleteOne {
+	builder := c.Delete().Where(creditpurchaseretry.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &CreditPurchaseRetryDeleteOne{builder}
+}
+
+// Query returns a query builder for CreditPurchaseRetry.
+func (c *CreditPurchaseRetryClient) Query() *CreditPurchaseRetryQuery {
+	return &CreditPurchaseRetryQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeCreditPurchaseRetry},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a CreditPurchaseRetry entity by its id.
+func (c *CreditPurchaseRetryClient) Get(ctx context.Context, id uuid.UUID) (*CreditPurchaseRetry, error) {
+	return c.Query().Where(creditpurchaseretry.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *CreditPurchaseRetryClient) GetX(ctx context.Context, id uuid.UUID) *CreditPurchaseRetry {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *CreditPurchaseRetryClient) Hooks() []Hook {
+	return c.hooks.CreditPurchaseRetry
+}
+
+// Interceptors returns the client interceptors.
+func (c *CreditPurchaseRetryClient) Interceptors() []Interceptor {
+	return c.inters.CreditPurchaseRetry
+}
+
+func (c *CreditPurchaseRetryClient) mutate(ctx context.Context, m *CreditPurchaseRetryMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&CreditPurchaseRetryCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&CreditPurchaseRetryUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&CreditPurchaseRetryUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&CreditPurchaseRetryDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown CreditPurchaseRetry mutation op: %q", m.Op())
 	}
 }
 
@@ -5513,23 +5654,25 @@ func (c *UserRoleAssignmentClient) mutate(ctx context.Context, m *UserRoleAssign
 // hooks and interceptors per client, for fast access.
 type (
 	hooks struct {
-		ApiTokenTransaction, ApiTokenWallet, Bundle, Coupon, CustomAddon, EmailLicense,
-		EmailPlan, FeatureDefinition, OutboxEvent, OverageCharge, PlanFeature,
-		PlanPricingHistory, Product, ProductSubscription, RateLimitConfig,
-		RolePermission, ServiceChargePlan, ServiceConfig, SubscriptionCredit,
-		SubscriptionCreditTransaction, SubscriptionPlan, SubscriptionsPermission,
-		SubscriptionsRole, SubscriptionsUser, SupportAgreement, SupportFeeCycle,
-		Tenant, TenantEmailDomain, TenantFeatureGrant, TenantSubscription, UsageEvent,
+		ApiTokenTransaction, ApiTokenWallet, Bundle, Coupon, CreditPurchaseRetry,
+		CustomAddon, EmailLicense, EmailPlan, FeatureDefinition, OutboxEvent,
+		OverageCharge, PlanFeature, PlanPricingHistory, Product, ProductSubscription,
+		RateLimitConfig, RolePermission, ServiceChargePlan, ServiceConfig,
+		SubscriptionCredit, SubscriptionCreditTransaction, SubscriptionPlan,
+		SubscriptionsPermission, SubscriptionsRole, SubscriptionsUser,
+		SupportAgreement, SupportFeeCycle, Tenant, TenantEmailDomain,
+		TenantFeatureGrant, TenantSubscription, UsageEvent,
 		UserRoleAssignment []ent.Hook
 	}
 	inters struct {
-		ApiTokenTransaction, ApiTokenWallet, Bundle, Coupon, CustomAddon, EmailLicense,
-		EmailPlan, FeatureDefinition, OutboxEvent, OverageCharge, PlanFeature,
-		PlanPricingHistory, Product, ProductSubscription, RateLimitConfig,
-		RolePermission, ServiceChargePlan, ServiceConfig, SubscriptionCredit,
-		SubscriptionCreditTransaction, SubscriptionPlan, SubscriptionsPermission,
-		SubscriptionsRole, SubscriptionsUser, SupportAgreement, SupportFeeCycle,
-		Tenant, TenantEmailDomain, TenantFeatureGrant, TenantSubscription, UsageEvent,
+		ApiTokenTransaction, ApiTokenWallet, Bundle, Coupon, CreditPurchaseRetry,
+		CustomAddon, EmailLicense, EmailPlan, FeatureDefinition, OutboxEvent,
+		OverageCharge, PlanFeature, PlanPricingHistory, Product, ProductSubscription,
+		RateLimitConfig, RolePermission, ServiceChargePlan, ServiceConfig,
+		SubscriptionCredit, SubscriptionCreditTransaction, SubscriptionPlan,
+		SubscriptionsPermission, SubscriptionsRole, SubscriptionsUser,
+		SupportAgreement, SupportFeeCycle, Tenant, TenantEmailDomain,
+		TenantFeatureGrant, TenantSubscription, UsageEvent,
 		UserRoleAssignment []ent.Interceptor
 	}
 )

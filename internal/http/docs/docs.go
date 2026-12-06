@@ -963,6 +963,55 @@ const docTemplate = `{
                 }
             }
         },
+        "/admin/tenants/{tenant_id}/credits/purchases/{intent_id}/grant": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "For a purchase the reconcile job gave up on. Treasury is asked for the payment, so only a paid credit purchase grants, and the units are keyed by the payment: a repeated call or a later confirm adds nothing. It clears the purchase from the tenant's purchase_issues. Use it instead of adding units by hand, which a later confirm would add again. 409 with the reason when nothing was granted.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Credits"
+                ],
+                "summary": "Grant a paid credit purchase whose automatic grant failed",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Tenant UUID",
+                        "name": "tenant_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Treasury payment intent id, as in the alert",
+                        "name": "intent_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
         "/admin/tenants/{tenant_id}/credits/{service}/grant": {
             "post": {
                 "security": [

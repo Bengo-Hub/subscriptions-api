@@ -1746,6 +1746,43 @@ paths:
       summary: Add credit units to a tenant without a payment
       tags:
       - Credits
+  /admin/tenants/{tenant_id}/credits/purchases/{intent_id}/grant:
+    post:
+      description: 'For a purchase the reconcile job gave up on. Treasury is asked
+        for the payment, so only a paid credit purchase grants, and the units are
+        keyed by the payment: a repeated call or a later confirm adds nothing. It
+        clears the purchase from the tenant''s purchase_issues. Use it instead of
+        adding units by hand, which a later confirm would add again. 409 with the
+        reason when nothing was granted.'
+      parameters:
+      - description: Tenant UUID
+        in: path
+        name: tenant_id
+        required: true
+        type: string
+      - description: Treasury payment intent id, as in the alert
+        in: path
+        name: intent_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - BearerAuth: []
+      summary: Grant a paid credit purchase whose automatic grant failed
+      tags:
+      - Credits
   /admin/tenants/{tenant_id}/exemption:
     patch:
       consumes:

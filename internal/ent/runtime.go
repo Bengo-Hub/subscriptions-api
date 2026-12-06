@@ -9,6 +9,7 @@ import (
 	"github.com/bengobox/subscription-service/internal/ent/apitokenwallet"
 	"github.com/bengobox/subscription-service/internal/ent/bundle"
 	"github.com/bengobox/subscription-service/internal/ent/coupon"
+	"github.com/bengobox/subscription-service/internal/ent/creditpurchaseretry"
 	"github.com/bengobox/subscription-service/internal/ent/customaddon"
 	"github.com/bengobox/subscription-service/internal/ent/emaillicense"
 	"github.com/bengobox/subscription-service/internal/ent/emailplan"
@@ -202,6 +203,34 @@ func init() {
 	couponDescID := couponFields[0].Descriptor()
 	// coupon.DefaultID holds the default value on creation for the id field.
 	coupon.DefaultID = couponDescID.Default.(func() uuid.UUID)
+	creditpurchaseretryFields := schema.CreditPurchaseRetry{}.Fields()
+	_ = creditpurchaseretryFields
+	// creditpurchaseretryDescAttempts is the schema descriptor for attempts field.
+	creditpurchaseretryDescAttempts := creditpurchaseretryFields[4].Descriptor()
+	// creditpurchaseretry.DefaultAttempts holds the default value on creation for the attempts field.
+	creditpurchaseretry.DefaultAttempts = creditpurchaseretryDescAttempts.Default.(int)
+	// creditpurchaseretryDescLastError is the schema descriptor for last_error field.
+	creditpurchaseretryDescLastError := creditpurchaseretryFields[6].Descriptor()
+	// creditpurchaseretry.DefaultLastError holds the default value on creation for the last_error field.
+	creditpurchaseretry.DefaultLastError = creditpurchaseretryDescLastError.Default.(string)
+	// creditpurchaseretryDescAlertAttempts is the schema descriptor for alert_attempts field.
+	creditpurchaseretryDescAlertAttempts := creditpurchaseretryFields[7].Descriptor()
+	// creditpurchaseretry.DefaultAlertAttempts holds the default value on creation for the alert_attempts field.
+	creditpurchaseretry.DefaultAlertAttempts = creditpurchaseretryDescAlertAttempts.Default.(int)
+	// creditpurchaseretryDescCreatedAt is the schema descriptor for created_at field.
+	creditpurchaseretryDescCreatedAt := creditpurchaseretryFields[10].Descriptor()
+	// creditpurchaseretry.DefaultCreatedAt holds the default value on creation for the created_at field.
+	creditpurchaseretry.DefaultCreatedAt = creditpurchaseretryDescCreatedAt.Default.(func() time.Time)
+	// creditpurchaseretryDescUpdatedAt is the schema descriptor for updated_at field.
+	creditpurchaseretryDescUpdatedAt := creditpurchaseretryFields[11].Descriptor()
+	// creditpurchaseretry.DefaultUpdatedAt holds the default value on creation for the updated_at field.
+	creditpurchaseretry.DefaultUpdatedAt = creditpurchaseretryDescUpdatedAt.Default.(func() time.Time)
+	// creditpurchaseretry.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
+	creditpurchaseretry.UpdateDefaultUpdatedAt = creditpurchaseretryDescUpdatedAt.UpdateDefault.(func() time.Time)
+	// creditpurchaseretryDescID is the schema descriptor for id field.
+	creditpurchaseretryDescID := creditpurchaseretryFields[0].Descriptor()
+	// creditpurchaseretry.DefaultID holds the default value on creation for the id field.
+	creditpurchaseretry.DefaultID = creditpurchaseretryDescID.Default.(func() uuid.UUID)
 	customaddonFields := schema.CustomAddon{}.Fields()
 	_ = customaddonFields
 	// customaddonDescName is the schema descriptor for name field.

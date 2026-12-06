@@ -20,6 +20,8 @@ type Tx struct {
 	Bundle *BundleClient
 	// Coupon is the client for interacting with the Coupon builders.
 	Coupon *CouponClient
+	// CreditPurchaseRetry is the client for interacting with the CreditPurchaseRetry builders.
+	CreditPurchaseRetry *CreditPurchaseRetryClient
 	// CustomAddon is the client for interacting with the CustomAddon builders.
 	CustomAddon *CustomAddonClient
 	// EmailLicense is the client for interacting with the EmailLicense builders.
@@ -211,6 +213,7 @@ func (tx *Tx) init() {
 	tx.ApiTokenWallet = NewApiTokenWalletClient(tx.config)
 	tx.Bundle = NewBundleClient(tx.config)
 	tx.Coupon = NewCouponClient(tx.config)
+	tx.CreditPurchaseRetry = NewCreditPurchaseRetryClient(tx.config)
 	tx.CustomAddon = NewCustomAddonClient(tx.config)
 	tx.EmailLicense = NewEmailLicenseClient(tx.config)
 	tx.EmailPlan = NewEmailPlanClient(tx.config)

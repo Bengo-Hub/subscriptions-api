@@ -199,9 +199,8 @@ func NormalizeKenyanPhone(raw string) (string, bool) {
 	return d, true
 }
 
-// FulfilIntent grants what a settled intent bought. Safe to call twice for the same intent. Only a
-// paid credit_purchase intent for at least the offer's price grants anything.
-func (s *Service) FulfilIntent(ctx context.Context, tenantID, intentID uuid.UUID) error {
+// grantSettledIntent is FulfilIntent's grant (reconcile.go), without the queue.
+func (s *Service) grantSettledIntent(ctx context.Context, tenantID, intentID uuid.UUID) error {
 	paid, err := s.subs.GetSettledPurchase(ctx, tenantID, intentID, RefTypeCreditPurchase)
 	if err != nil {
 		return err
