@@ -99,11 +99,15 @@ func (s *Service) QueueFulfilRetry(ctx context.Context, tenantID, intentID uuid.
 	})
 }
 
-// PurchaseIssues are the tenant's queued purchases, oldest first, for GET /credits.
+// PurchaseIssues are the tenant's queued purchases, oldest first, for GET /credits. The stored
+// error is left out: it can name internal services and is for support only.
 func (s *Service) PurchaseIssues(ctx context.Context, tenantID uuid.UUID) ([]PurchaseIssue, error) {
 	out, err := s.reconcile().ForTenant(ctx, tenantID)
 	if err != nil {
 		return nil, err
+	}
+	for i := range out {
+		out[i].LastError = ""
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].FirstSeenAt.Before(out[j].FirstSeenAt) })
 	return out, nil
