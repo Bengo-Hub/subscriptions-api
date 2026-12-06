@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -51,6 +52,57 @@ func TestReferralRewardOncePerFriend(t *testing.T) {
 	}
 	if got, err := f.svc.GrantReferralReward(ctx, inviter, inviter); err != nil || got.Inviter != 0 {
 		t.Fatalf("a tenant cannot reward itself: %+v %v", got, err)
+	}
+}
+
+// Whichever path grants an invited business's purchase pays the invite reward, once: the reconcile
+// job, or a direct grant (the confirm route, the payment event and the admin grant all call
+// FulfilIntent). A grant that fails pays nothing.
+func TestEveryGrantPathPaysTheReferralRewardOnce(t *testing.T) {
+	for _, path := range []string{"job", "direct"} {
+		t.Run(path, func(t *testing.T) {
+			f := newFixture(t, map[string]any{})
+			unpaid := f.withTreasury(t)
+			ctx, now, inviter, intent := context.Background(), time.Now().UTC(), uuid.New(), uuid.New()
+			if err := f.orm.TenantSubscription.UpdateOneID(f.subID).SetReferredBy(inviter).Exec(ctx); err != nil {
+				t.Fatal(err)
+			}
+			unpaid.Store(true)
+			if err := f.svc.FulfilIntent(ctx, f.tenantID, intent); err == nil || f.aiBalance(t, inviter) != 0 || f.aiBalance(t, f.tenantID) != 0 {
+				t.Fatalf("an unpaid purchase paid a reward: %v", err)
+			}
+			unpaid.Store(false)
+			if path == "job" {
+				f.queue(t, intent, now)
+				if res, err := f.svc.RunPurchaseReconcile(ctx, now); err != nil || res.Granted != 1 {
+					t.Fatalf("job: %+v %v", res, err)
+				}
+			}
+			// The first direct grant, then the same purchase again at once from several callers, then another purchase.
+			if err := f.svc.FulfilIntent(ctx, f.tenantID, intent); err != nil {
+				t.Fatal(err)
+			}
+			var wg sync.WaitGroup
+			for range 5 {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					if err := f.svc.FulfilIntent(ctx, f.tenantID, intent); err != nil {
+						t.Error(err)
+					}
+				}()
+			}
+			wg.Wait()
+			if err := f.svc.FulfilIntent(ctx, f.tenantID, uuid.New()); err != nil {
+				t.Fatal(err)
+			}
+			if in, fr := f.aiBalance(t, inviter), f.aiBalance(t, f.tenantID); in != DefaultReferralAIReward || fr != DefaultReferralAIReward {
+				t.Fatalf("inviter %d friend %d, want %d each", in, fr, DefaultReferralAIReward)
+			}
+			if got := f.bal(t, "sms"); got != 200 {
+				t.Fatalf("two purchases granted %d SMS", got)
+			}
+		})
 	}
 }
 

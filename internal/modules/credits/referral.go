@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.uber.org/zap"
 
 	"github.com/bengobox/subscription-service/internal/ent"
 	"github.com/bengobox/subscription-service/internal/ent/serviceconfig"
@@ -71,6 +72,34 @@ func (s *Service) platformInt(ctx context.Context, key string) (int, bool) {
 type ReferralReward struct {
 	Inviter, Friend int64
 	Capped          bool
+}
+
+// RewardReferral pays the gift a friend AI credits when the paying tenant was invited by another
+// tenant. It runs on every plan payment (payment consumer) and on every granted credit purchase
+// (FulfilIntent: the payment event, the confirm route, the reconcile job and the admin grant), and
+// does nothing after the first time. A failure is logged and never fails the payment: the next
+// payment, or granting the same purchase again, tries again.
+func (s *Service) RewardReferral(ctx context.Context, friend uuid.UUID) {
+	sub, err := s.orm.TenantSubscription.Query().Where(tenantsubscription.TenantIDEQ(friend)).Only(ctx)
+	if err != nil {
+		if !ent.IsNotFound(err) {
+			s.log.Warn("gift a friend reward not checked", zap.String("tenant_id", friend.String()), zap.Error(err))
+		}
+		return
+	}
+	if sub.ReferredBy == nil {
+		return
+	}
+	fields := []zap.Field{zap.String("tenant_id", friend.String()), zap.String("inviter", sub.ReferredBy.String())}
+	got, err := s.GrantReferralReward(ctx, *sub.ReferredBy, friend)
+	switch {
+	case err != nil:
+		s.log.Warn("gift a friend reward not paid", append(fields, zap.Error(err))...)
+	case got.Capped:
+		s.log.Info("gift a friend: the inviter has had the most rewards allowed", fields...)
+	case got.Inviter > 0 || got.Friend > 0:
+		s.log.Info("gift a friend reward paid", append(fields, zap.Int64("inviter_credits", got.Inviter), zap.Int64("friend_credits", got.Friend))...)
+	}
 }
 
 // GrantReferralReward pays the inviter and the friend their AI credit reward for the friend's

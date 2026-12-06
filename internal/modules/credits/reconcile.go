@@ -81,9 +81,12 @@ func (s *Service) FulfilIntent(ctx context.Context, tenantID, intentID uuid.UUID
 	if err := s.grantSettledIntent(ctx, tenantID, intentID); err != nil {
 		return err
 	}
-	// The credits are in. A row that could not be cleared is cleared by the next reconcile run.
-	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	// The credits are in, so nothing below fails the purchase. The invite reward goes before the
+	// clearing: a process that dies in between leaves the row, and the next run pays it.
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
+	s.RewardReferral(cctx, tenantID)
+	// A row that could not be cleared is cleared by the next reconcile run.
 	if err := s.reconcile().remove(cctx, tenantID, intentID); err != nil {
 		s.log.Warn("granted credit purchase not cleared from the reconcile queue",
 			zap.String("tenant_id", tenantID.String()), zap.String("intent_id", intentID.String()), zap.Error(err))
