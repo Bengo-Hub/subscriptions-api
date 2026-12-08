@@ -18,13 +18,31 @@ import (
 // Every recurring plan is priced per month (subscription_plans.base_price) and offered at
 // three billing periods chosen by the tenant at subscribe/renew time:
 //   MONTHLY (1 mo) · SEMI_ANNUAL (6 mo) · ANNUAL (12 mo)   [QUARTERLY kept for legacy subs]
-// The period price is exactly months × base_price — no automatic discount. The ONLY
-// incentive is the one-time setup-fee waiver below, and no other special discount may be
+// The period price is PaidMonths × base_price: months × base_price, less any free months a
+// plan's PREPAY_FREE_MONTHS discount rule gives (12 months pays 10 on the plans seeded with it).
+// The other incentive is the one-time setup-fee waiver below; no other special discount may be
 // applied to a subscription whose waiver is active (coupons are rejected for those).
 
-// SetupFeeWaiverMonths is the minimum billing-period length (in months) that waives the
-// one-time setup/installation fee. Paying for 6 or 12 months up front waives it entirely.
+// SetupFeeWaiverMonths is the default minimum billing-period length (in months) that waives the
+// one-time setup/installation fee. Paying for 6 or 12 months up front waives it entirely. A plan
+// can lower it through its metadata (MetaSetupFeeWaiverMinMonths): PowerSuite Lite waives its
+// onboarding fee on 3 months (owner, 2026-12-09).
 const SetupFeeWaiverMonths = 6
+
+// MetaSetupFeeWaiverMinMonths is the plan metadata key that sets a plan's own waiver threshold.
+// The subscription keeps a copy under the same key from the day it is created (or moved to the
+// plan), so every later check reads the subscription alone.
+const MetaSetupFeeWaiverMinMonths = "setup_fee_waiver_min_months"
+
+// WaiverMonths reads the waiver threshold from plan or subscription metadata, falling back to
+// SetupFeeWaiverMonths when the key is absent or not a positive number.
+func WaiverMonths(meta map[string]any) int {
+	n := intOf(meta[MetaSetupFeeWaiverMinMonths])
+	if n <= 0 {
+		return SetupFeeWaiverMonths
+	}
+	return n
+}
 
 // billingCycleMonths maps each recurring cycle to its period length in months.
 // ONE_TIME is a perpetual licence (no recurring period) and maps to 0.
@@ -56,10 +74,58 @@ func BillingCycleMonths(cycle string) int {
 	return billingCycleMonths[tenantsubscription.BillingCycle(cycle)]
 }
 
-// CycleWaivesSetupFee reports whether the chosen billing period is long enough
-// (>= SetupFeeWaiverMonths) to waive the one-time setup/installation fee.
-func CycleWaivesSetupFee(cycle string) bool {
-	return BillingCycleMonths(cycle) >= SetupFeeWaiverMonths
+// DiscountRulePrepayFreeMonths is the plan discount rule for paying a long period up front:
+// {"type": "PREPAY_FREE_MONTHS", "min_months": 12, "free_months": 2} means a 12-month period
+// bills 10 months (owner, 2026-12-09: "pay 12 months upfront = 2 months free"). The values live
+// on each plan row, so the platform owner can change or remove them in the plan builder.
+const DiscountRulePrepayFreeMonths = "PREPAY_FREE_MONTHS"
+
+// PaidMonths is how many months of the plan's base price a billing period bills: the period's
+// months less the free months of the best PREPAY_FREE_MONTHS rule it qualifies for. It never
+// drops below 1 for a recurring cycle, and add-ons are not covered (they bill every month).
+func PaidMonths(cycle string, rules []map[string]any) int {
+	months := BillingCycleMonths(cycle)
+	if months <= 0 {
+		return 1
+	}
+	free := 0
+	for _, r := range rules {
+		if t, _ := r["type"].(string); t != DiscountRulePrepayFreeMonths {
+			continue
+		}
+		minMonths, f := intOf(r["min_months"]), intOf(r["free_months"])
+		if minMonths > 0 && months >= minMonths && f > free {
+			free = f
+		}
+	}
+	if paid := months - free; paid >= 1 {
+		return paid
+	}
+	return 1
+}
+
+// intOf reads a JSON number (float64 after decoding) or a Go int as an int.
+func intOf(v any) int {
+	switch n := v.(type) {
+	case int:
+		return n
+	case int64:
+		return int(n)
+	case float64:
+		return int(n)
+	}
+	return 0
+}
+
+// CycleWaivesSetupFee reports whether the chosen billing period is long enough to waive the
+// one-time setup/installation fee, given the threshold from WaiverMonths (the plan's or the
+// subscription's metadata). ONE_TIME (0 months) never waives.
+func CycleWaivesSetupFee(cycle string, minMonths int) bool {
+	if minMonths <= 0 {
+		minMonths = SetupFeeWaiverMonths
+	}
+	m := BillingCycleMonths(cycle)
+	return m > 0 && m >= minMonths
 }
 
 // AddBillingCycle advances t by one billing period of the given cycle.
@@ -125,8 +191,11 @@ const (
 )
 
 // SetupFeeWaiverReason is the human-readable audit reason stamped when the waiver applies.
-func SetupFeeWaiverReason(cycle string) string {
-	return fmt.Sprintf("waived: %d-month billing period (>= %d months)", BillingCycleMonths(cycle), SetupFeeWaiverMonths)
+func SetupFeeWaiverReason(cycle string, minMonths int) string {
+	if minMonths <= 0 {
+		minMonths = SetupFeeWaiverMonths
+	}
+	return fmt.Sprintf("waived: %d-month billing period (>= %d months)", BillingCycleMonths(cycle), minMonths)
 }
 
 // renewedIntentsKept bounds MetaRenewedIntents; a redelivery or a second report of a payment

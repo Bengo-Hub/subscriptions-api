@@ -66,9 +66,10 @@ func (s *OverageService) processSubscriptionOverages(
 	sub *ent.TenantSubscription,
 	periodDate, periodStart, periodEnd time.Time,
 ) error {
-	// Overage is only accrued for tenants that have opted in to extra usage, and only
-	// for the canonical metered throughput metrics (structural caps hard-block instead).
-	if !sub.AllowOverage {
+	// Overage is accrued for the canonical metered throughput metrics (structural caps hard-block
+	// instead): every metric when the tenant opted in to extra usage, otherwise only the core-work
+	// metrics that are never refused (NeverBlocks: sales), since those went through over the limit.
+	if !sub.AllowOverage && !hasNeverBlocksMetric() {
 		return nil
 	}
 	// Overage counts only beyond the limits the tenant is entitled to: an upgrade trial's plan
@@ -79,6 +80,9 @@ func (s *OverageService) processSubscriptionOverages(
 	}
 
 	for metricType, meta := range meteredMetrics {
+		if !sub.AllowOverage && !meta.NeverBlocks {
+			continue // not opted in: this metric hard-blocked at the limit, so nothing ran over
+		}
 		rawLimit, ok := limits[meta.PlanLimitKey]
 		if !ok {
 			continue

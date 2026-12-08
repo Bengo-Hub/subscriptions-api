@@ -26,9 +26,9 @@ func useCaseToPowerSuiteFamily(useCase string) string {
 		return "HOSP"
 	case "retail", "services":
 		return "DUKA"
-	case "pharmacy":
-		return "DAWA"
 	default:
+		// pharmacy has no PowerSuite family since 2026-12-09: it is served by Codevertex Afya
+		// Chemist (hospital), like the other use cases with their own plan lines.
 		return ""
 	}
 }

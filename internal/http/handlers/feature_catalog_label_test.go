@@ -6,7 +6,9 @@ import "testing"
 func TestShortTierLabel(t *testing.T) {
 	cases := map[string]string{
 		"POWERSUITE_DUKA_BASIC":         "Basic",
-		"POWERSUITE_DAWA_PROFESSIONAL":  "Pro",
+		"POWERSUITE_DUKA_LITE":          "Lite",
+		"POWERSUITE_HOSP_LITE_ONE_TIME": "Lite",
+		"MARKETFLOW_PROFESSIONAL":       "Pro",
 		"POWERSUITE_HOSP_PRO":           "Pro",
 		"POWERSUITE_DUKA_GOLD_ONE_TIME": "Gold",
 		"ERP_STARTER":                   "Starter",

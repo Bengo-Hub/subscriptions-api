@@ -134,7 +134,7 @@ func (s *Service) setupFeeEnabled(ctx context.Context, tenantID uuid.UUID) bool 
 // builder and its mark-charged step so the fee is only marked charged when it was billed.
 func (s *Service) SetupFeeDue(ctx context.Context, sub *ent.TenantSubscription) bool {
 	return setupFeeOwed(sub) > 0 &&
-		!CycleWaivesSetupFee(string(sub.BillingCycle)) &&
+		!CycleWaivesSetupFee(string(sub.BillingCycle), WaiverMonths(sub.Metadata)) &&
 		s.setupFeeEnabled(ctx, sub.TenantID)
 }
 

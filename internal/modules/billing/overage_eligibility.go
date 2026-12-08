@@ -20,6 +20,10 @@ type MeteredMetric struct {
 	OveragePriceKey string  // tierLimitsJSON key for KES unit price, e.g. "overage_orders_price_per_100_month"
 	Unit            string  // human unit for UI, e.g. "per 100 orders / month"
 	PriceQuantum    float64 // how many units one price covers (100 for "per 100"); 1 = per single unit
+	// NeverBlocks marks core work that is never refused over the limit, whether or not the tenant
+	// opted in to extra usage: the excess is billed at the plan's overage price and the owner is
+	// asked to upgrade. Sales are core work (owner, 2026-12-09: "no tier ever refuses a sale").
+	NeverBlocks bool
 }
 
 // meteredMetrics is the canonical metered-overage registry, keyed by metric_type.
@@ -31,6 +35,7 @@ var meteredMetrics = map[string]MeteredMetric{
 	"transactions": {
 		Metric: "transactions", PlanLimitKey: "max_transactions_per_month",
 		OveragePriceKey: "overage_transactions_price_per_100_month", Unit: "per 100 transactions", PriceQuantum: 100,
+		NeverBlocks: true,
 	},
 	"api_calls": {
 		Metric: "api_calls", PlanLimitKey: "api_calls_per_month",
@@ -63,6 +68,16 @@ var meteredMetrics = map[string]MeteredMetric{
 	// not by this map + ReportUsage's Redis monthly counter. Do not re-add it here — a metric
 	// reported through the old ReportUsage/evaluateUsage path would double-gate a call that the
 	// wallet has already authorized.
+}
+
+// hasNeverBlocksMetric reports whether any metric is core work billed without an opt-in.
+func hasNeverBlocksMetric() bool {
+	for _, m := range meteredMetrics {
+		if m.NeverBlocks {
+			return true
+		}
+	}
+	return false
 }
 
 // IsOverageEligibleMetric reports whether a usage metric_type may be overaged.

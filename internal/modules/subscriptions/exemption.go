@@ -122,10 +122,12 @@ func (s *Service) SetTenantExemption(ctx context.Context, tenantID uuid.UUID, ex
 func (s *Service) exemptResult(ctx context.Context, tenantID uuid.UUID) *SubscriptionResult {
 	now := time.Now()
 	features := s.allFeatureCodes(ctx)
+	// PlanName is client-facing: the pricing guide (2026-12-07) keeps internal labels such as
+	// "Platform Exempt" off client accounts. PlanCode EXEMPT still marks the synthetic plan.
 	result := &SubscriptionResult{
 		TenantID:           tenantID,
 		PlanCode:           "EXEMPT",
-		PlanName:           "Platform Exempt",
+		PlanName:           "Full access",
 		FacilityType:       "",
 		Status:             "ACTIVE",
 		AccessStatus:       "active",

@@ -13,13 +13,16 @@ import (
 	"github.com/bengobox/subscription-service/internal/ent/subscriptionplan"
 )
 
-// ── Use-Case PowerSuite Plans (Hospitality / Duka / Dawa) ─────────────────────
+// ── Use-Case PowerSuite Plans (Hospitality / Duka) ─────────────────────────────
 //
-// Authoritative spec: docs/subscription-plans/{Hospitality,Retail,Pharmacy}-Power-suite-plans.txt
-// (+ the derived matrix in docs/subscription-plans/plan-feature-matrix.md).
+// Authoritative spec: docs/subscription-plans/{Hospitality,Retail}-Power-suite-plans.txt
+// (+ the derived matrix in docs/subscription-plans/plan-feature-matrix.md) and the Codevertex
+// Pricing Guide of 2026-12-07 (owner decisions of 2026-12-09).
 //
-// Three per-use-case PowerSuite families, each bundling POS + Inventory + Treasury +
-// Ordering + Logistics + CRM + ERP across three tiers (Basic / Professional / Gold).
+// Two per-use-case PowerSuite families, each bundling POS + Inventory + Treasury +
+// Ordering + Logistics + CRM + ERP across four tiers (Lite / Basic / Professional / Gold; Lite is
+// in plans_powersuite_lite.go). The Dawa (pharmacy) family was deleted on 2026-12-09: pharmacy
+// workflows live in Codevertex Afya Chemist (plans_hospital.go).
 // These rows EVOLVED IN PLACE from the POS product lines (POS_HOSP_/POS_DUKA_/POS_DAWA_):
 // the deterministic seed ids keep their historical "pos:{family}:{TIER}" namespace strings
 // so plan UUIDs — and every FK that references them (plan features, tenant subscriptions) —
@@ -298,6 +301,9 @@ func psInventoryCore() []string {
 // hospSuiteFeatures — Hospitality family (hotels, restaurants, bars, cafes).
 // Never grants lots & batches / expiry tracking / expiry alerts (excluded at every tier).
 func hospSuiteFeatures(tier int) []string {
+	if tier == liteTier {
+		return liteSuiteFeatures("hosp")
+	}
 	f := unionFeatures(psPOSCore(), psInventoryCore(), psSuiteOrderingBlock(tier), psSuiteLogisticsBlock(tier), psSuiteCRMBlock(tier), psSuiteERPBlock(tier), psSuiteProjectsBlock(tier), psTreasuryBlock(tier, false))
 	f = append(f, "table_management") // Floor & Service from tier 1
 	if tier >= 2 {
@@ -323,6 +329,9 @@ func hospSuiteFeatures(tier int) []string {
 // Never grants lots & batches / expiry tracking / expiry alerts or the hotel stack.
 // Warranties is a RETAIL-ONLY module, tier 2+.
 func dukaSuiteFeatures(tier int) []string {
+	if tier == liteTier {
+		return liteSuiteFeatures("duka")
+	}
 	f := unionFeatures(psPOSCore(), psInventoryCore(), psSuiteOrderingBlock(tier), psSuiteLogisticsBlock(tier), psSuiteCRMBlock(tier), psSuiteERPBlock(tier), psSuiteProjectsBlock(tier), psTreasuryBlock(tier, true))
 	f = append(f, "barcode_scanning")
 	if tier >= 2 {
@@ -340,34 +349,11 @@ func dukaSuiteFeatures(tier int) []string {
 	return withMarketflowStarter(unionFeatures(f))
 }
 
-// dawaSuiteFeatures — Pharmacy family (chemists, pharmacies, dispensaries, agrovets).
-// Lots & batches + expiry tracking + expiry alerts are core at EVERY tier (dispensing safety).
-// Pharmacy clinical modules (prescriptions, patients, claims) unlock at tier 2 per the spec
-// (tier 1 "Pharmacy → no access"); stock alerts unlock at tier 3. Stock take comes from
-// psInventoryCore at every tier.
-func dawaSuiteFeatures(tier int) []string {
-	f := unionFeatures(psPOSCore(), psInventoryCore(), psSuiteOrderingBlock(tier), psSuiteLogisticsBlock(tier), psSuiteCRMBlock(tier), psSuiteERPBlock(tier), psSuiteProjectsBlock(tier), psTreasuryBlock(tier, true))
-	f = append(f, "lots_batches", "batch_expiry_tracking", "expiry_alerts")
-	if tier >= 2 {
-		f = append(f,
-			"prescription_management", "patient_history", "insurance_claims",
-			"multi_cashier", "barcode_scanning", "storefront_banner",
-			"bulk_import", "requisitions", "multi_warehouse", "inventory_multiple_images",
-		)
-	}
-	if tier >= 3 {
-		f = append(f,
-			"label_printing",
-			"rfqs", "procurement_contracts", "manufacturing", "fixed_assets",
-			"low_stock_alerts", "stock_alerts", "report_stock_reconciliation",
-		)
-	}
-	return withMarketflowStarter(unionFeatures(f))
-}
-
 // suiteServicesText names the services a tier opens, for the plan description.
 func suiteServicesText(tier int) string {
 	switch {
+	case tier == liteTier:
+		return "POS, stock, eTIMS receipts and customer records"
 	case tier < 2:
 		return "POS, inventory, basic books and MarketFlow Starter"
 	case tier < 3:
@@ -396,6 +382,9 @@ func powerSuiteChatTurnsDaily(tier int) int {
 }
 
 func useCaseSuiteLimits(family string, tier int) map[string]any {
+	if tier == liteTier {
+		return liteSuiteLimits(family)
+	}
 	base := powerSuiteLimits(tier)
 	if tier == 1 {
 		// Tier 1 has no logistics or CRM, so it carries no limits for them.
@@ -424,7 +413,7 @@ func useCaseSuiteLimits(family string, tier int) map[string]any {
 		default:
 			return mergeLimits(base, map[string]any{"max_devices": -1, "max_cashiers": -1, "max_tables": -1, "max_rooms": -1, "max_conference_events": -1})
 		}
-	default: // duka, dawa — no tables/rooms
+	default: // duka: no tables/rooms
 		delete(base, "max_tables")
 		switch tier {
 		case 1:
@@ -445,62 +434,86 @@ type useCaseFamily struct {
 	// useCase matches auth-api's tenant.use_case values (usecase.KnownUseCases) — lets
 	// subscriptions-api's ListPlans/SubscriptionPlan.use_case filter a tenant down to
 	// ONLY its own family, since all three families otherwise share service_tag="pos".
-	useCase   string
-	features  func(tier int) []string
-	monthly   [3]float64 // tier 1..3 monthly price
-	setupFees [3]float64 // tier 1..3 setup/installation fee (shared by recurring + one-time)
-	oneTime   [3]float64 // tier 1..3 buy-outright price
-	support   [3]float64 // tier 1..3 annual support price
+	useCase  string
+	features func(tier int) []string
+	// The price arrays are indexed by logical tier: 0 Lite, 1 Basic, 2 Professional, 3 Gold.
+	monthly   [useCaseTierCount]float64 // monthly price
+	setupFees [useCaseTierCount]float64 // onboarding and training fee on the monthly plan
+	oneTime   [useCaseTierCount]float64 // buy-outright price, onboarding included
+	support   [useCaseTierCount]float64 // yearly maintenance from year 2 of a licence
 }
 
+// useCaseTierCount is the number of tiers per family (Lite, Basic, Professional, Gold).
+const useCaseTierCount = 4
+
+// Prices from the Codevertex Pricing Guide (2026-12-07) as decided by the owner on 2026-12-09:
+// Gold is 6,500 in both families (Duka was 8,500); Lite onboarding is 2,500 (waived on 3+ months,
+// liteSetupFeeWaiverMonths), Basic/Pro/Gold keep 5,000/10,000/20,000 (waived on 6+ months); a
+// one-time licence includes onboarding and its yearly maintenance from year 2 is 20% of the
+// licence price.
 var useCaseFamilies = []useCaseFamily{
 	{
 		key: "hosp", code: "HOSP", label: "Hospitality", useCase: "hospitality",
 		features:  hospSuiteFeatures,
-		monthly:   [3]float64{2500, 4000, 6500},
-		setupFees: [3]float64{5000, 10000, 20000},
-		oneTime:   [3]float64{45000, 90000, 150000},
-		// Support re-priced 2026-09-11: capped at 25k/yr across every PowerSuite family
-		// (was 9000/19000/30000) per platform-wide support-fee schedule revision.
-		support: [3]float64{12000, 18000, 25000},
+		monthly:   [useCaseTierCount]float64{1500, 2500, 4000, 6500},
+		setupFees: [useCaseTierCount]float64{2500, 5000, 10000, 20000},
+		oneTime:   [useCaseTierCount]float64{27000, 45000, 90000, 150000},
+		support:   [useCaseTierCount]float64{5400, 9000, 18000, 30000},
 	},
 	{
 		key: "duka", code: "DUKA", label: "Retail (Duka)", useCase: "retail",
 		features:  dukaSuiteFeatures,
-		monthly:   [3]float64{2500, 4000, 8500},
-		setupFees: [3]float64{5000, 10000, 20000},
-		oneTime:   [3]float64{45000, 90000, 150000},
-		support:   [3]float64{12000, 18000, 25000},
-	},
-	{
-		key: "dawa", code: "DAWA", label: "Pharmacy (Dawa)", useCase: "pharmacy",
-		features:  dawaSuiteFeatures,
-		monthly:   [3]float64{1500, 3000, 6000},
-		setupFees: [3]float64{5000, 10000, 20000},
-		oneTime:   [3]float64{45000, 90000, 150000},
-		support:   [3]float64{12000, 18000, 25000},
+		monthly:   [useCaseTierCount]float64{1500, 2500, 4000, 6500},
+		setupFees: [useCaseTierCount]float64{2500, 5000, 10000, 20000},
+		oneTime:   [useCaseTierCount]float64{27000, 45000, 90000, 150000},
+		support:   [useCaseTierCount]float64{5400, 9000, 18000, 30000},
 	},
 }
 
-var useCaseTierNames = [3]string{"Basic", "Professional", "Gold"}
-var useCaseTierCodes = [3]string{"BASIC", "PRO", "GOLD"}
+var useCaseTierNames = [useCaseTierCount]string{"Lite", "Basic", "Professional", "Gold"}
+var useCaseTierCodes = [useCaseTierCount]string{"LITE", "BASIC", "PRO", "GOLD"}
 
 // legacy POS-line id namespaces — tier index → historical namespace segment. Keeping these
-// preserves the plan UUIDs of the POS_HOSP_/POS_DUKA_/POS_DAWA_ rows being evolved in place.
-var legacyTierNamespace = [3]string{"STARTER", "PRO", "ENTERPRISE"}
+// preserves the plan UUIDs of the POS_HOSP_/POS_DUKA_ rows being evolved in place. Lite is new
+// and takes its own segment.
+var legacyTierNamespace = [useCaseTierCount]string{"LITE", "STARTER", "PRO", "ENTERPRISE"}
 
-// seedUseCasePowerSuitePlans upserts the recurring MONTHLY rows for all three families.
+// liteSetupFeeWaiverMonths is the upfront period that waives Lite's onboarding fee (pricing
+// guide: "waived on 3+ months upfront"); other tiers use the default of 6.
+const liteSetupFeeWaiverMonths = 3
+
+// prepayFreeMonthsRule is the "pay 12 months, get 2 free" rule seeded on every monthly PowerSuite
+// row (owner, 2026-12-09). The platform owner can change it per plan in the plan builder; a
+// reseed puts this default back.
+func prepayFreeMonthsRule() []map[string]any {
+	return []map[string]any{{"type": "PREPAY_FREE_MONTHS", "min_months": 12, "free_months": 2}}
+}
+
+// useCaseTierOrder is the stored tier_order of a logical tier: Lite 1, Basic 2, Pro 3, Gold 4.
+func useCaseTierOrder(tier int) int { return tier + 1 }
+
+// useCasePlanMetadata is the metadata of a monthly PowerSuite row: Lite carries its shorter
+// setup-fee waiver.
+func useCasePlanMetadata(tier int) map[string]any {
+	if tier == liteTier {
+		return map[string]any{"setup_fee_waiver_min_months": liteSetupFeeWaiverMonths}
+	}
+	return map[string]any{}
+}
+
+// seedUseCasePowerSuitePlans upserts the recurring MONTHLY rows for every family.
 func seedUseCasePowerSuitePlans(ctx context.Context, tx *ent.Tx) error {
 	now := time.Now()
 	for _, fam := range useCaseFamilies {
-		for t := 0; t < 3; t++ {
-			tier := t + 1
+		for t := 0; t < useCaseTierCount; t++ {
+			tier := t // logical tier: 0 Lite … 3 Gold
 			id := uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("pos:%s:%s", fam.key, legacyTierNamespace[t])))
 			planCode := fmt.Sprintf("POWERSUITE_%s_%s", fam.code, useCaseTierCodes[t])
 			name := fmt.Sprintf("PowerSuite %s %s", fam.label, useCaseTierNames[t])
-			desc := fmt.Sprintf("PowerSuite %s tier %d: %s for %s businesses.", fam.label, tier, suiteServicesText(tier), fam.label)
+			desc := fmt.Sprintf("PowerSuite %s %s: %s for %s businesses.", fam.label, useCaseTierNames[t], suiteServicesText(tier), fam.label)
 			feats := fam.features(tier)
 			limits := useCaseSuiteLimits(fam.key, tier)
+			meta := useCasePlanMetadata(tier)
 
 			existing, err := tx.SubscriptionPlan.Get(ctx, id)
 			if err != nil && !ent.IsNotFound(err) {
@@ -512,7 +525,8 @@ func seedUseCasePowerSuitePlans(ctx context.Context, tx *ent.Tx) error {
 					SetBillingCycle("MONTHLY").SetPlanType(subscriptionplan.PlanTypeTIERED).
 					SetBasePrice(fam.monthly[t]).SetSetupFee(fam.setupFees[t]).SetCurrency("KES").
 					SetIsActive(true).SetIsPublic(true).
-					SetTierOrder(tier).SetFreeTrialDays(14).
+					SetTierOrder(useCaseTierOrder(tier)).SetFreeTrialDays(14).
+					SetMetadata(meta).SetDiscountRules(prepayFreeMonthsRule()).
 					SetTierLimitsJSON(limits).SetServiceTag("pos").SetUseCase(fam.useCase).SetUpdatedAt(now).Save(ctx)
 			} else {
 				_, err = tx.SubscriptionPlan.Create().
@@ -520,7 +534,8 @@ func seedUseCasePowerSuitePlans(ctx context.Context, tx *ent.Tx) error {
 					SetBillingCycle("MONTHLY").SetPlanType(subscriptionplan.PlanTypeTIERED).
 					SetBasePrice(fam.monthly[t]).SetSetupFee(fam.setupFees[t]).SetCurrency("KES").
 					SetIsActive(true).SetIsPublic(true).
-					SetTierOrder(tier).SetFreeTrialDays(14).
+					SetTierOrder(useCaseTierOrder(tier)).SetFreeTrialDays(14).
+					SetMetadata(meta).SetDiscountRules(prepayFreeMonthsRule()).
 					SetTierLimitsJSON(limits).SetServiceTag("pos").SetUseCase(fam.useCase).
 					SetCreatedAt(now).SetUpdatedAt(now).Save(ctx)
 			}

@@ -84,31 +84,41 @@ func maskaniTierLimits(tier int) map[string]any {
 }
 
 type maskaniTier struct {
-	code    string
-	label   string
-	tier    int
-	monthly float64 // 0 with custom_quote for Enterprise
-	desc    string
+	code      string
+	label     string
+	tier      int // feature and limit tier (maskaniTierFeatures, maskaniTierLimits)
+	tierOrder int // stored tier_order: Lite 1, Starter 2 … Enterprise 5
+	units     int // overrides max_units when set (Lite: 30)
+	monthly   float64 // 0 with custom_quote for Enterprise
+	desc      string
 }
 
+// Maskani Lite (owner, 2026-12-09; pricing guide 2026-12-07): KES 3,500 for small landlords
+// with up to 30 units, with Starter's modules and caps.
 var maskaniTiers = []maskaniTier{
-	{code: "MASKANI_STARTER", label: "Maskani Starter", tier: 1, monthly: 10000,
+	{code: "MASKANI_LITE", label: "Maskani Lite", tier: 1, tierOrder: 1, units: 30, monthly: 3500,
+		desc: "Property management for small landlords with up to 30 units: register, billing and collections, owner portal, gate, vendors, work orders and notices, with treasury included."},
+	{code: "MASKANI_STARTER", label: "Maskani Starter", tier: 1, tierOrder: 2, monthly: 10000,
 		desc: "Property management for up to 150 units: register, billing and collections, sales and instalments, owner portal, gate, vendors, work orders and notices, with treasury included. Staff and casual hands are paid by payment voucher."},
-	{code: "MASKANI_GROWTH", label: "Maskani Growth", tier: 2, monthly: 20000,
+	{code: "MASKANI_GROWTH", label: "Maskani Growth", tier: 2, tierOrder: 3, monthly: 20000,
 		desc: "Up to 400 units with service charge budget against actual, multi-level approvals, asset register and BI reports. Recommended for most estates."},
-	{code: "MASKANI_PROFESSIONAL", label: "Maskani Professional", tier: 3, monthly: 35000,
+	{code: "MASKANI_PROFESSIONAL", label: "Maskani Professional", tier: 3, tierOrder: 4, monthly: 35000,
 		desc: "Up to 1,000 units across several properties or phases, with ERP staff records and payroll, API access, custom workflows, extended audit trail and priority support."},
-	{code: "MASKANI_ENTERPRISE", label: "Maskani Enterprise", tier: 4, monthly: 0,
+	{code: "MASKANI_ENTERPRISE", label: "Maskani Enterprise", tier: 4, tierOrder: 5, monthly: 0,
 		desc: "Unlimited units, staff and properties, scoped and priced to your organisation. Contact sales for a quote."},
 }
 
-// seedMaskaniPlans upserts the four monthly Maskani plans.
+// seedMaskaniPlans upserts the five monthly Maskani plans (Lite, Starter, Growth, Professional,
+// Enterprise).
 func seedMaskaniPlans(ctx context.Context, tx *ent.Tx) error {
 	now := time.Now()
 	for _, t := range maskaniTiers {
 		id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("plan:"+t.code))
 		feats := maskaniTierFeatures(t.tier)
 		limits := maskaniTierLimits(t.tier)
+		if t.units > 0 {
+			limits["max_units"] = t.units
+		}
 		trial := 14
 		meta := map[string]any{"product": "maskani"}
 		if t.monthly == 0 {
@@ -126,7 +136,7 @@ func seedMaskaniPlans(ctx context.Context, tx *ent.Tx) error {
 				SetBillingCycle("MONTHLY").SetPlanType(subscriptionplan.PlanTypeTIERED).
 				SetBasePrice(t.monthly).SetSetupFee(0).SetCurrency("KES").
 				SetIsActive(true).SetIsPublic(true).
-				SetTierOrder(t.tier).SetFreeTrialDays(trial).
+				SetTierOrder(t.tierOrder).SetFreeTrialDays(trial).
 				SetTierLimitsJSON(limits).SetServiceTag("maskani").SetMetadata(meta).SetUpdatedAt(now).Save(ctx)
 		} else {
 			_, err = tx.SubscriptionPlan.Create().
@@ -134,7 +144,7 @@ func seedMaskaniPlans(ctx context.Context, tx *ent.Tx) error {
 				SetBillingCycle("MONTHLY").SetPlanType(subscriptionplan.PlanTypeTIERED).
 				SetBasePrice(t.monthly).SetSetupFee(0).SetCurrency("KES").
 				SetIsActive(true).SetIsPublic(true).
-				SetTierOrder(t.tier).SetFreeTrialDays(trial).
+				SetTierOrder(t.tierOrder).SetFreeTrialDays(trial).
 				SetTierLimitsJSON(limits).SetServiceTag("maskani").SetMetadata(meta).
 				SetCreatedAt(now).SetUpdatedAt(now).Save(ctx)
 		}

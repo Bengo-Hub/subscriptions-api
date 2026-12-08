@@ -31,7 +31,9 @@ func suiteServices(feats []string) map[string]bool {
 // Books and MarketFlow Starter (owner, 27 November 2026) and nothing else, in all three families.
 func TestPowerSuiteTierServices(t *testing.T) {
 	want := map[int][]string{
-		1: {"pos", "inventory", "treasury", "marketflow"},
+		// Lite opens marketflow for customer records only (contact_management).
+		liteTier: {"pos", "inventory", "treasury", "marketflow"},
+		1:        {"pos", "inventory", "treasury", "marketflow"},
 		2: {"pos", "inventory", "treasury", "ordering", "logistics", "marketflow"},
 		3: {"pos", "inventory", "treasury", "ordering", "logistics", "marketflow", "erp", "projects"},
 	}
@@ -57,7 +59,7 @@ func TestPowerSuiteTierServices(t *testing.T) {
 // Every tier keeps everything the tier below has, which the tier-aware unlock logic relies on.
 func TestPowerSuiteTiersAreSupersets(t *testing.T) {
 	for _, fam := range useCaseFamilies {
-		for tier := 2; tier <= 3; tier++ {
+		for tier := liteTier + 1; tier <= 3; tier++ {
 			higher := fam.features(tier)
 			for _, code := range fam.features(tier - 1) {
 				if !contains(higher, code) {
@@ -141,7 +143,7 @@ func TestPowerSuiteTier1GrantsCoreWork(t *testing.T) {
 // holding it opens no service.
 func TestPaystackOnEveryPlanExceptPowerSuiteTier1(t *testing.T) {
 	pos, library := "pos", "library"
-	for _, code := range []string{"POWERSUITE_DUKA_BASIC", "POWERSUITE_HOSP_BASIC_ONE_TIME", "POWERSUITE_DAWA_BASIC"} {
+	for _, code := range []string{"POWERSUITE_DUKA_BASIC", "POWERSUITE_HOSP_BASIC_ONE_TIME", "POWERSUITE_DUKA_LITE", "POWERSUITE_HOSP_LITE_ONE_TIME"} {
 		if contains(planIntegrationFeatures(code, &pos), paystackFeature) {
 			t.Errorf("%s must not get Paystack", code)
 		}
@@ -179,7 +181,6 @@ func TestPowerSuiteErpAndProjectsStartAtTier3(t *testing.T) {
 	suites := map[string]func(int) []string{
 		"hospitality": hospSuiteFeatures,
 		"retail":      dukaSuiteFeatures,
-		"pharmacy":    dawaSuiteFeatures,
 	}
 	for name, suite := range suites {
 		for _, tier := range []int{1, 2} {

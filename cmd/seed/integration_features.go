@@ -34,9 +34,11 @@ var serviceIntegrationFeatures = map[string][]string{
 // paystackFeature is what treasury checks before taking a Paystack payment.
 const paystackFeature = "paystack_integration"
 
-// isPowerSuiteTier1 matches a tier 1 PowerSuite plan, monthly or one-time.
+// isPowerSuiteTier1 matches a PowerSuite entry plan (Basic, or Lite below it), monthly or
+// one-time. Neither gets Paystack (decision 2026-11-05; Lite added 2026-12-09).
 func isPowerSuiteTier1(planCode string) bool {
-	return strings.HasPrefix(planCode, "POWERSUITE_") && strings.Contains(planCode, "_BASIC")
+	return strings.HasPrefix(planCode, "POWERSUITE_") &&
+		(strings.Contains(planCode, "_BASIC") || strings.Contains(planCode, "_LITE"))
 }
 
 // planIntegrationFeatures lists the codes a plan gets beyond its own feature list: its service's

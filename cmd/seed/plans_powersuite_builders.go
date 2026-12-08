@@ -176,7 +176,7 @@ func powerSuiteLimits(tier int) map[string]any {
 			"max_orders_per_month":          1000,
 			"max_admins":                    3,
 			"max_staff":                     30,
-			"max_outlets":                   3,
+			"max_outlets":                   5, // pricing guide 2026-12-07: Pro runs 5 branches (was 3)
 			"api_calls_per_month":           100000,
 			"webhook_calls_per_month":       2000,
 			"email_notifications_per_month": 1000,

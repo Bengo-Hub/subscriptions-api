@@ -195,7 +195,7 @@ func standingOrderTermsFor(sub *ent.TenantSubscription) (standingOrderTerms, str
 	if !ok {
 		return standingOrderTerms{}, "this billing cycle cannot be paid by standing order"
 	}
-	amount := subscriptions.EffectivePrice(sub, sub.Edges.Plan) * float64(subscriptions.BillingCycleMonths(cycle))
+	amount := subscriptions.EffectivePrice(sub, sub.Edges.Plan) * float64(subscriptions.PaidMonths(cycle, sub.Edges.Plan.DiscountRules))
 	if amount <= 0 {
 		return standingOrderTerms{}, "nothing to pay on this plan"
 	}

@@ -358,13 +358,19 @@ func (s *Service) InitiateSubscription(ctx context.Context, in InitiateSubscript
 		}
 		unitPrice = EffectivePrice(existingSub, billing)
 	}
-	amount := decimal.NewFromFloat(unitPrice).Mul(decimal.NewFromInt(int64(months)))
+	// A long prepaid period may bill fewer months than it covers (PREPAY_FREE_MONTHS rule).
+	paidMonths := PaidMonths(string(cycle), plan.DiscountRules)
+	if cycle == tenantsubscription.BillingCycleONE_TIME {
+		paidMonths = 1
+	}
+	amount := decimal.NewFromFloat(unitPrice).Mul(decimal.NewFromInt(int64(paidMonths)))
 
 	// One-time setup/installation fee: included in the checkout total only when the chosen
 	// period does NOT waive it, the tenant's switch is on and this is its first paid period, so
 	// a plan change never re-charges it.
 	setupFee := s.checkoutSetupFee(ctx, in.TenantID, existingSub, plan)
-	setupFeeIncluded := setupFee > 0 && !CycleWaivesSetupFee(string(cycle))
+	waiverMonths := WaiverMonths(plan.Metadata)
+	setupFeeIncluded := setupFee > 0 && !CycleWaivesSetupFee(string(cycle), waiverMonths)
 	if setupFeeIncluded {
 		amount = amount.Add(decimal.NewFromFloat(setupFee))
 	}
@@ -399,10 +405,13 @@ func (s *Service) InitiateSubscription(ctx context.Context, in InitiateSubscript
 		description = fmt.Sprintf("One-time perpetual licence for %s", plan.Name)
 	} else {
 		description = fmt.Sprintf("Subscription for %s plan (%d month(s))", plan.Name, months)
+		if paidMonths < months {
+			description += fmt.Sprintf(", %d month(s) free", months-paidMonths)
+		}
 	}
 	if setupFeeIncluded {
 		description += " incl. one-time setup fee"
-	} else if setupFee > 0 && CycleWaivesSetupFee(string(cycle)) {
+	} else if setupFee > 0 && CycleWaivesSetupFee(string(cycle), waiverMonths) {
 		description += " — setup fee waived"
 	}
 
@@ -630,14 +639,19 @@ func (s *Service) CreateSubscription(ctx context.Context, in CreateInput) (*Subs
 	// first invoice (guarded by setup_fee_charged_at), never on renewal. A billing period
 	// of SetupFeeWaiverMonths (6) or longer waives it entirely (amount stays 0 with an
 	// audit trail in metadata) — and no other special discount applies to waived subs.
+	// The plan's waiver threshold is copied onto the subscription so later checks (renewal,
+	// billing-period switch, invoicing, coupons) read the subscription alone.
+	waiverMonths := WaiverMonths(plan.Metadata)
 	if plan.SetupFee > 0 {
-		if CycleWaivesSetupFee(string(cycle)) {
+		if CycleWaivesSetupFee(string(cycle), waiverMonths) {
 			create.SetMetadata(map[string]any{
-				MetaSetupFeeWaived:       true,
-				MetaSetupFeeWaivedAmount: plan.SetupFee,
-				MetaSetupFeeWaiverReason: SetupFeeWaiverReason(string(cycle)),
+				MetaSetupFeeWaived:          true,
+				MetaSetupFeeWaivedAmount:    plan.SetupFee,
+				MetaSetupFeeWaiverReason:    SetupFeeWaiverReason(string(cycle), waiverMonths),
+				MetaSetupFeeWaiverMinMonths: waiverMonths,
 			})
 		} else {
+			create.SetMetadata(map[string]any{MetaSetupFeeWaiverMinMonths: waiverMonths})
 			create.SetSetupFeeAmount(plan.SetupFee)
 		}
 	}
@@ -770,7 +784,10 @@ func (s *Service) ChangePlan(ctx context.Context, in ChangePlanInput) (*Subscrip
 				}
 				return s.GetSubscriptionResult(ctx, in.TenantID)
 			}
-			proration = ProratedUpgradeCharge(sub, oldPrice, newPrice, now)
+			// The period was paid at PaidMonths of its months, so the difference is scaled the same
+			// way (12 months paying 10 charges 10 months of the difference, pro rata).
+			scale := float64(PaidMonths(string(sub.BillingCycle), newPlan.DiscountRules)) / float64(addOnMonths(sub))
+			proration = ProratedUpgradeCharge(sub, oldPrice*scale, newPrice*scale, now)
 		}
 	}
 
@@ -798,12 +815,15 @@ func (s *Service) ChangePlan(ctx context.Context, in ChangePlanInput) (*Subscrip
 
 	// Optional billing-period switch alongside the plan change (effective next renewal).
 	// A >= 6-month period waives the still-uncharged one-time setup fee (audit in metadata).
+	// The new plan's waiver threshold applies from now on.
+	waiverMonths := WaiverMonths(newPlan.Metadata)
+	metadata[MetaSetupFeeWaiverMinMonths] = waiverMonths
 	if cycle != "" && cycle != tenantsubscription.BillingCycleONE_TIME {
 		update.SetBillingCycle(cycle)
-		if sub.SetupFeeChargedAt == nil && sub.SetupFeeAmount > 0 && CycleWaivesSetupFee(string(cycle)) {
+		if sub.SetupFeeChargedAt == nil && sub.SetupFeeAmount > 0 && CycleWaivesSetupFee(string(cycle), waiverMonths) {
 			metadata[MetaSetupFeeWaived] = true
 			metadata[MetaSetupFeeWaivedAmount] = sub.SetupFeeAmount
-			metadata[MetaSetupFeeWaiverReason] = SetupFeeWaiverReason(string(cycle))
+			metadata[MetaSetupFeeWaiverReason] = SetupFeeWaiverReason(string(cycle), waiverMonths)
 			update.SetSetupFeeAmount(0)
 		}
 	}
@@ -1007,11 +1027,12 @@ func (s *Service) RenewSubscription(ctx context.Context, in RenewInput) (*Subscr
 
 	// Setup-fee waiver: a >= 6-month billing period waives the (still-uncharged) one-time
 	// setup fee. Stamp the audit trail so the next invoice never bills it.
-	waiveSetupFee := sub.SetupFeeChargedAt == nil && sub.SetupFeeAmount > 0 && CycleWaivesSetupFee(string(cycle))
+	waiverMonths := WaiverMonths(sub.Metadata)
+	waiveSetupFee := sub.SetupFeeChargedAt == nil && sub.SetupFeeAmount > 0 && CycleWaivesSetupFee(string(cycle), waiverMonths)
 	if waiveSetupFee {
 		cleanedMeta[MetaSetupFeeWaived] = true
 		cleanedMeta[MetaSetupFeeWaivedAmount] = sub.SetupFeeAmount
-		cleanedMeta[MetaSetupFeeWaiverReason] = SetupFeeWaiverReason(string(cycle))
+		cleanedMeta[MetaSetupFeeWaiverReason] = SetupFeeWaiverReason(string(cycle), waiverMonths)
 	}
 	if in.IntentID != "" {
 		cleanedMeta[MetaRenewedIntents] = appendRenewedIntent(sub.Metadata, in.IntentID)
@@ -1215,14 +1236,15 @@ func (s *Service) UpdateBillingCycle(ctx context.Context, tenantID uuid.UUID, bi
 	}
 
 	update := s.client.TenantSubscription.UpdateOneID(sub.ID).SetBillingCycle(cycle)
-	if sub.SetupFeeChargedAt == nil && sub.SetupFeeAmount > 0 && CycleWaivesSetupFee(string(cycle)) {
+	waiverMonths := WaiverMonths(sub.Metadata)
+	if sub.SetupFeeChargedAt == nil && sub.SetupFeeAmount > 0 && CycleWaivesSetupFee(string(cycle), waiverMonths) {
 		meta := make(map[string]any, len(sub.Metadata)+3)
 		for k, v := range sub.Metadata {
 			meta[k] = v
 		}
 		meta[MetaSetupFeeWaived] = true
 		meta[MetaSetupFeeWaivedAmount] = sub.SetupFeeAmount
-		meta[MetaSetupFeeWaiverReason] = SetupFeeWaiverReason(string(cycle))
+		meta[MetaSetupFeeWaiverReason] = SetupFeeWaiverReason(string(cycle), waiverMonths)
 		update.SetSetupFeeAmount(0).SetMetadata(meta)
 	}
 	if _, err := update.Save(ctx); err != nil {

@@ -75,17 +75,13 @@ func migrateUseCasePowerSuite(ctx context.Context, tx *ent.Tx) error {
 		case "retail", "grocery", "warehouse", "warehousing", "e_commerce", "ecommerce", "hardware":
 			return "DUKA"
 		case "pharmacy", "chemist", "agrovet":
-			// The DAWA family (bundles.go) was retired 2026-08-29 — pos-api carries no
-			// pharmacy use case any more, and a chemist tenant's real successor is
-			// hospital-api's AFYA_CHEMIST tier (service_tag "hospital", a different
-			// product family this legacy pos-api-plan migration was never scoped to
-			// redirect into). Left returning "DAWA" deliberately: this function's own
-			// safety net (below) logs and skips a doomed plan whose successor code can't
-			// be resolved rather than breaking the tenant, so a leftover legacy DAWA
-			// subscriber degrades gracefully instead of erroring. No real tenant was on a
-			// doomed POWERSUITE_DAWA_* code as of this migration (no real pharmacy client
-			// ever existed on pos-api), so this branch is effectively unreachable now.
-			return "DAWA"
+			// The Dawa family was deleted on 2026-12-09 (owner): pharmacy workflows live in
+			// Codevertex Afya Chemist (AFYA_CHEMIST, service_tag "hospital"), which is not a
+			// PowerSuite family. No family is returned, so the successor code does not resolve
+			// and the safety net below logs and keeps a plan that still has a pharmacy
+			// subscriber instead of moving it onto a retail or hospitality plan. No tenant was
+			// on a Dawa plan when it was deleted.
+			return ""
 		default: // hospitality, quick_service, services, food_delivery, hotel, restaurant, …
 			return "HOSP"
 		}
@@ -169,6 +165,10 @@ func migrateUseCasePowerSuite(ctx context.Context, tx *ent.Tx) error {
 			// Business Owners; only the old pre-2026-09-11 codes are still retired.
 			strings.HasPrefix(code, "LOGISTICS_"),
 			strings.HasPrefix(code, "PROJECTS_"),
+			// The Dawa (pharmacy) family, monthly, one-time and support rows (owner, 2026-12-09:
+			// "delete the dawa plan completely"). A row that still has a subscriber is kept.
+			strings.HasPrefix(code, "POWERSUITE_DAWA_"),
+			strings.HasPrefix(code, "SUPPORT_DAWA_"),
 			retiredMarketflowCodes[code]:
 			return true
 		}

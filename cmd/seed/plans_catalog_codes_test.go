@@ -22,7 +22,6 @@ func TestPlanFeaturesAreCatalogued(t *testing.T) {
 		"powersuite":  powerSuiteFeatures,
 		"hospitality": hospSuiteFeatures,
 		"duka":        dukaSuiteFeatures,
-		"dawa":        dawaSuiteFeatures,
 		"erp":         erpSuiteFeatures,
 		"afya":        afyaTierFeatures,
 		"treasury":    treasuryPlanFeatures,
@@ -62,7 +61,6 @@ func TestNewWorkflowCodes(t *testing.T) {
 	families := map[string]func(int) []string{
 		"hospitality": hospSuiteFeatures,
 		"duka":        dukaSuiteFeatures,
-		"dawa":        dawaSuiteFeatures,
 	}
 	for name, fn := range families {
 		for tier := 1; tier <= 3; tier++ {
@@ -79,7 +77,7 @@ func TestNewWorkflowCodes(t *testing.T) {
 	// supplier bills; the ladder only comes with online payment collection.
 	all := map[string]func(int) []string{
 		"powersuite": powerSuiteFeatures, "hospitality": hospSuiteFeatures, "duka": dukaSuiteFeatures,
-		"dawa": dawaSuiteFeatures, "erp": erpSuiteFeatures, "afya": afyaTierFeatures, "treasury": treasuryPlanFeatures,
+		"erp": erpSuiteFeatures, "afya": afyaTierFeatures, "treasury": treasuryPlanFeatures,
 	}
 	for name, fn := range all {
 		for tier := 1; tier <= 3; tier++ {

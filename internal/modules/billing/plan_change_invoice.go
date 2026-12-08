@@ -97,10 +97,9 @@ func (s *InvoiceService) ReconcileOpenRenewalInvoice(ctx context.Context, tenant
 		return nil
 	}
 
-	months := subscriptions.BillingCycleMonths(string(sub.BillingCycle))
-	if months <= 0 {
-		months = 1
-	}
+	// The renewal invoice billed the paid months of the period (PREPAY_FREE_MONTHS), so the
+	// difference is billed for the same number of months.
+	months := subscriptions.PaidMonths(string(sub.BillingCycle), billing.DiscountRules)
 	currency := billing.Currency
 	if currency == "" {
 		currency = "KES"

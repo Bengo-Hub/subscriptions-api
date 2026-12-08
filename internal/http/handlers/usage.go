@@ -682,8 +682,9 @@ func (h *UsageHandler) evaluateUsage(ctx context.Context, tenantID uuid.UUID, me
 	}
 	dec.accruedOverageKes = h.pendingOverageTotal(ctx, tenantID)
 
-	// Soft-cap only when the tenant opted in, the metric is eligible, and a price is seeded.
-	if res.AllowOverage && eligible && dec.overageUnitPrice > 0 {
+	// Soft-cap when the metric is eligible, a price is seeded, and either the tenant opted in or
+	// the metric is core work that is never refused (sales; billing.MeteredMetric.NeverBlocks).
+	if eligible && dec.overageUnitPrice > 0 && (res.AllowOverage || meta.NeverBlocks) {
 		dec.allowOverage = true
 	}
 	return dec

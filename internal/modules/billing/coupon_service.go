@@ -118,8 +118,9 @@ func (s *CouponService) RedeemCoupon(ctx context.Context, tenantID uuid.UUID, co
 		Only(ctx); serr == nil {
 		if c.ValidUntil != nil {
 			waived, _ := sub.Metadata[subscriptions.MetaSetupFeeWaived].(bool)
-			if waived || subscriptions.CycleWaivesSetupFee(string(sub.BillingCycle)) {
-				return 0, fmt.Errorf("coupons cannot be combined with the 6+ month setup-fee waiver")
+			minMonths := subscriptions.WaiverMonths(sub.Metadata)
+			if waived || subscriptions.CycleWaivesSetupFee(string(sub.BillingCycle), minMonths) {
+				return 0, fmt.Errorf("coupons cannot be combined with the %d+ month setup-fee waiver", minMonths)
 			}
 		}
 		if m := subscriptions.BillingCycleMonths(string(sub.BillingCycle)); m > 0 {

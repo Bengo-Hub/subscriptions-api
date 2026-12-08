@@ -115,7 +115,8 @@ func runSeed(ctx context.Context, client *ent.Client, cfg *config.Config) (err e
 		return fmt.Errorf("seed etims api plans: %w", err)
 	}
 
-	// 2.1 Seed the use-case PowerSuite families (POWERSUITE_{HOSP,DUKA,DAWA}_{BASIC,PRO,GOLD})
+	// 2.1 Seed the use-case PowerSuite families (POWERSUITE_{HOSP,DUKA}_{LITE,BASIC,PRO,GOLD};
+	// the DAWA family was deleted 2026-12-09, pharmacies use Afya Chemist)
 	// — evolved in place from the POS product lines; supersede the generic POWERSUITE_* and
 	// POS_SUITE_* bundles (hard-deleted by migrateUseCasePowerSuite below).
 	if err := seedUseCasePowerSuitePlans(ctx, tx); err != nil {

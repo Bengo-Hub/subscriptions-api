@@ -71,3 +71,17 @@ func TestMaskaniPlans(t *testing.T) {
 		}
 	}
 }
+
+// Maskani Lite (owner, 2026-12-09): KES 3,500 for up to 30 units, Starter's modules, the lowest
+// tier_order, and tier_order rising strictly through the family.
+func TestMaskaniLite(t *testing.T) {
+	lite := maskaniTiers[0]
+	if lite.code != "MASKANI_LITE" || lite.monthly != 3500 || lite.units != 30 || lite.tierOrder != 1 || lite.tier != 1 {
+		t.Fatalf("Maskani Lite = %+v", lite)
+	}
+	for i := 1; i < len(maskaniTiers); i++ {
+		if maskaniTiers[i].tierOrder <= maskaniTiers[i-1].tierOrder {
+			t.Errorf("%s tier_order %d is not above %s", maskaniTiers[i].code, maskaniTiers[i].tierOrder, maskaniTiers[i-1].code)
+		}
+	}
+}

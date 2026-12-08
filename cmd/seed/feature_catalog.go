@@ -206,7 +206,8 @@ var featureCatalog = mergeSharedCodes(func() []catalogEntry {
 		// storefront markdowns (Jumia-style flash sales). Deliberately NOT included in any
 		// plans_powersuite_usecase.go tier — only reachable via a platform-admin TenantFeatureGrant.
 		feat("flash_sale", pos, "Pricing", "Flash-Sale Timed Discounts (add-on)"),
-		// Pharmacy (Codevertex Dawa) — clinical & compliance features served by pos-api.
+		// Pharmacy features served by pos-api. No plan grants them since the Dawa family was
+		// deleted (2026-12-09, pharmacies use Afya Chemist); kept so existing gate codes resolve.
 		feat("prescription_management", pos, "Pharmacy", "Prescription Management & Dispensing"),
 		feat("patient_history", pos, "Pharmacy", "Patient History & Records"),
 		feat("insurance_claims", pos, "Pharmacy", "Insurance Claims (NHIF / Private)"),

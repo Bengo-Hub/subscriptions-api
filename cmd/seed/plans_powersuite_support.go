@@ -13,23 +13,24 @@ import (
 )
 
 // seedUseCasePowerSuiteOneTimePlans seeds the per-family PERPETUAL (buy-outright) license
-// tiers: POWERSUITE_{HOSP|DUKA|DAWA}_{BASIC|PRO|GOLD}_ONE_TIME. Each grants EXACTLY its
+// tiers: POWERSUITE_{HOSP|DUKA}_{LITE|BASIC|PRO|GOLD}_ONE_TIME. Each grants EXACTLY its
 // recurring tier's features/limits (same builders) so gating is uniform between the monthly
 // plan and the license. billing_cycle=ONE_TIME → resolved to billing_mode="one_time",
 // is_perpetual, non-expiring; the renewal/expiry/invoice jobs exclude them via notPerpetual().
-// The tier's setup/installation fee is charged ON TOP of the license price (inline here —
-// setup_fees.go skips ONE_TIME plans). Ongoing support is sold separately via the SUPPORT_*
+// The licence price includes onboarding and training (pricing guide 2026-12-07, owner 2026-12-09),
+// so the setup fee on these rows is 0 (setup_fees.go skips ONE_TIME plans). Year one includes
+// hosting, updates and support; from year two they are the yearly maintenance on the SUPPORT_*
 // annual plans below.
 func seedUseCasePowerSuiteOneTimePlans(ctx context.Context, tx *ent.Tx) error {
 	now := time.Now()
 	for _, fam := range useCaseFamilies {
-		for t := 0; t < 3; t++ {
-			tier := t + 1
+		for t := 0; t < useCaseTierCount; t++ {
+			tier := t // logical tier: 0 Lite … 3 Gold
 			planCode := fmt.Sprintf("POWERSUITE_%s_%s_ONE_TIME", fam.code, useCaseTierCodes[t])
 			id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("plan:"+planCode))
 			name := fmt.Sprintf("PowerSuite %s %s Perpetual License", fam.label, useCaseTierNames[t])
-			desc := fmt.Sprintf("One-time buy-outright license for PowerSuite %s tier %d. Cloud sync, updates and support via the annual support plan.",
-				fam.label, tier)
+			desc := fmt.Sprintf("One-time buy-outright license for PowerSuite %s %s, onboarding and training included. Year one includes hosting, updates and support; from year two they come with the yearly maintenance plan.",
+				fam.label, useCaseTierNames[t])
 			feats := fam.features(tier)
 			limits := useCaseSuiteLimits(fam.key, tier)
 
@@ -41,17 +42,17 @@ func seedUseCasePowerSuiteOneTimePlans(ctx context.Context, tx *ent.Tx) error {
 				_, err = tx.SubscriptionPlan.UpdateOneID(id).
 					SetPlanCode(planCode).SetName(name).SetDescription(desc).
 					SetBillingCycle("ONE_TIME").SetPlanType(subscriptionplan.PlanTypeTIERED).
-					SetBasePrice(fam.oneTime[t]).SetSetupFee(fam.setupFees[t]).SetCurrency("KES").
+					SetBasePrice(fam.oneTime[t]).SetSetupFee(0).SetCurrency("KES").
 					SetIsActive(true).SetIsPublic(true).
-					SetTierOrder(tier).SetFreeTrialDays(0).
+					SetTierOrder(useCaseTierOrder(tier)).SetFreeTrialDays(0).
 					SetTierLimitsJSON(limits).SetServiceTag("pos").SetUseCase(fam.useCase).SetUpdatedAt(now).Save(ctx)
 			} else {
 				_, err = tx.SubscriptionPlan.Create().
 					SetID(id).SetPlanCode(planCode).SetName(name).SetDescription(desc).
 					SetBillingCycle("ONE_TIME").SetPlanType(subscriptionplan.PlanTypeTIERED).
-					SetBasePrice(fam.oneTime[t]).SetSetupFee(fam.setupFees[t]).SetCurrency("KES").
+					SetBasePrice(fam.oneTime[t]).SetSetupFee(0).SetCurrency("KES").
 					SetIsActive(true).SetIsPublic(true).
-					SetTierOrder(tier).SetFreeTrialDays(0).
+					SetTierOrder(useCaseTierOrder(tier)).SetFreeTrialDays(0).
 					SetTierLimitsJSON(limits).SetServiceTag("pos").SetUseCase(fam.useCase).
 					SetCreatedAt(now).SetUpdatedAt(now).Save(ctx)
 			}
@@ -61,14 +62,15 @@ func seedUseCasePowerSuiteOneTimePlans(ctx context.Context, tx *ent.Tx) error {
 			if err := seedPlanFeatures(ctx, tx, id, feats); err != nil {
 				return fmt.Errorf("seed features for %s: %w", planCode, err)
 			}
-			log.Printf("  use-case powersuite license: %s (ONE_TIME, KES %.0f + %.0f setup)", name, fam.oneTime[t], fam.setupFees[t])
+			log.Printf("  use-case powersuite license: %s (ONE_TIME, KES %.0f, onboarding included)", name, fam.oneTime[t])
 		}
 	}
 	return nil
 }
 
 // seedUseCasePowerSuiteSupportPlans seeds the per-family ANNUAL support plans
-// (SUPPORT_{HOSP|DUKA|DAWA}_{BASIC|PRO|GOLD}) that accompany the perpetual licenses:
+// (SUPPORT_{HOSP|DUKA}_{LITE|BASIC|PRO|GOLD}, 20% of the licence a year from year two) that
+// accompany the perpetual licenses:
 // updates, cloud sync and support billed yearly via the existing invoicing job.
 //
 //   - Entitlement-only: NO gating features (universal custom_branding is auto-added by
@@ -81,8 +83,8 @@ func seedUseCasePowerSuiteOneTimePlans(ctx context.Context, tx *ent.Tx) error {
 func seedUseCasePowerSuiteSupportPlans(ctx context.Context, tx *ent.Tx) error {
 	now := time.Now()
 	for _, fam := range useCaseFamilies {
-		for t := 0; t < 3; t++ {
-			tier := t + 1
+		for t := 0; t < useCaseTierCount; t++ {
+			tier := t // logical tier: 0 Lite … 3 Gold
 			planCode := fmt.Sprintf("SUPPORT_%s_%s", fam.code, useCaseTierCodes[t])
 			id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("plan:"+planCode))
 			name := fmt.Sprintf("PowerSuite %s %s Annual Support", fam.label, useCaseTierNames[t])
@@ -99,7 +101,7 @@ func seedUseCasePowerSuiteSupportPlans(ctx context.Context, tx *ent.Tx) error {
 					SetBillingCycle("ANNUAL").SetPlanType(subscriptionplan.PlanTypeTIERED).
 					SetBasePrice(fam.support[t]).SetSetupFee(0).SetCurrency("KES").
 					SetIsActive(true).SetIsPublic(false).
-					SetTierOrder(tier).SetFreeTrialDays(0).
+					SetTierOrder(useCaseTierOrder(tier)).SetFreeTrialDays(0).
 					SetTierLimitsJSON(map[string]any{}).SetServiceTag("platform").SetUseCase(fam.useCase).
 					SetMetadata(map[string]any{"support_plan": true}).
 					SetUpdatedAt(now).Save(ctx)
@@ -109,7 +111,7 @@ func seedUseCasePowerSuiteSupportPlans(ctx context.Context, tx *ent.Tx) error {
 					SetBillingCycle("ANNUAL").SetPlanType(subscriptionplan.PlanTypeTIERED).
 					SetBasePrice(fam.support[t]).SetSetupFee(0).SetCurrency("KES").
 					SetIsActive(true).SetIsPublic(false).
-					SetTierOrder(tier).SetFreeTrialDays(0).
+					SetTierOrder(useCaseTierOrder(tier)).SetFreeTrialDays(0).
 					SetTierLimitsJSON(map[string]any{}).SetServiceTag("platform").SetUseCase(fam.useCase).
 					SetMetadata(map[string]any{"support_plan": true}).
 					SetCreatedAt(now).SetUpdatedAt(now).Save(ctx)

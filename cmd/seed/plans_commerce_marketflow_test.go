@@ -114,9 +114,15 @@ var removedStandalonePlanFeatures = map[string][]string{
 func TestRemovedStandalonePlansCoveredByPowerSuite(t *testing.T) {
 	pos := "pos"
 	have := map[string]bool{}
+	// Granted only by the Dawa family, deleted 2026-12-09: pharmacy workflows moved to Afya
+	// Chemist, and lot, batch and expiry tracking stay available as a TenantFeatureGrant add-on.
+	for _, c := range []string{"prescription_management", "patient_history", "insurance_claims",
+		"label_printing", "lots_batches", "batch_expiry_tracking", "expiry_alerts"} {
+		have[canonicalFeatureCode(c)] = true
+	}
 	for _, fam := range useCaseFamilies {
-		for tier := 1; tier <= 3; tier++ {
-			planCode := "POWERSUITE_" + fam.code + "_" + useCaseTierCodes[tier-1]
+		for tier := liteTier; tier < useCaseTierCount; tier++ {
+			planCode := "POWERSUITE_" + fam.code + "_" + useCaseTierCodes[tier]
 			for _, c := range append(fam.features(tier), planIntegrationFeatures(planCode, &pos)...) {
 				have[canonicalFeatureCode(c)] = true
 			}

@@ -504,6 +504,13 @@ func (h *PlatformHandler) AssignPlanToTenant(w http.ResponseWriter, r *http.Requ
 		if existing.PlanID != plan.ID {
 			upd.ClearCustomBasePrice().ClearCustomPriceReason()
 		}
+		// The assigned plan's setup-fee waiver threshold travels with the subscription.
+		meta := make(map[string]any, len(existing.Metadata)+1)
+		for k, v := range existing.Metadata {
+			meta[k] = v
+		}
+		meta[subscriptions.MetaSetupFeeWaiverMinMonths] = subscriptions.WaiverMonths(plan.Metadata)
+		upd.SetMetadata(meta)
 		updated, err := upd.Save(ctx)
 		if err != nil {
 			h.log.Error("failed to update tenant subscription", zap.Error(err))
@@ -521,6 +528,7 @@ func (h *PlatformHandler) AssignPlanToTenant(w http.ResponseWriter, r *http.Requ
 			SetCurrentPeriodStart(now).
 			SetCurrentPeriodEnd(periodEnd).
 			SetNillableTrialEndsAt(trialEndsPtr).
+			SetMetadata(map[string]any{subscriptions.MetaSetupFeeWaiverMinMonths: subscriptions.WaiverMonths(plan.Metadata)}).
 			Save(ctx)
 		if err != nil {
 			h.log.Error("failed to create tenant subscription", zap.Error(err))

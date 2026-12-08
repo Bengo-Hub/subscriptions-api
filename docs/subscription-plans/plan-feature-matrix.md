@@ -27,15 +27,45 @@ Logistics + CRM (MarketFlow) + ERP + Projects** (Projects folded in 2026-09-11, 
 alongside ERP). Plan rows evolved IN PLACE from the POS product lines
 (`pos:{family}:{STARTER|PRO|ENTERPRISE}` deterministic ids → stable UUIDs/FKs).
 
-| Family | Code prefix | T1 Basic /mo (setup) | T2 Professional /mo (setup) | T3 Gold /mo (setup) | Buy-outright T1/T2/T3 (+tier setup fee) | Annual support T1/T2/T3 |
-|---|---|---|---|---|---|---|
-| Hospitality | `POWERSUITE_HOSP_` | 2,500 (5k) | 4,000 (10k) | 6,500 (20k) | 45k / 90k / 150k | 12k / 18k / 25k |
-| Retail (Duka) | `POWERSUITE_DUKA_` | 2,500 (5k) | 4,000 (10k) | 8,500 (20k) | 45k / 90k / 150k | 12k / 18k / 25k |
+**Pricing revised 2026-12-09** to match the Codevertex Pricing Guide (2026-12-07). Both families
+now share one price list, and the Dawa (pharmacy) family is deleted outright: pharmacies use Afya
+Chemist.
 
-**Services each PowerSuite tier opens (decision 2026-11-05):**
+| Family | Code prefix | Lite /mo (onboarding) | Basic /mo (onboarding) | Professional /mo (onboarding) | Gold /mo (onboarding) | Buy outright Lite/Basic/Pro/Gold | Annual support Lite/Basic/Pro/Gold |
+|---|---|---|---|---|---|---|---|
+| Hospitality | `POWERSUITE_HOSP_` | 1,500 (2.5k) | 2,500 (5k) | 4,000 (10k) | 6,500 (20k) | 27k / 45k / 90k / 150k | 5.4k / 9k / 18k / 30k |
+| Retail (Duka) | `POWERSUITE_DUKA_` | 1,500 (2.5k) | 2,500 (5k) | 4,000 (10k) | 6,500 (20k) | 27k / 45k / 90k / 150k | 5.4k / 9k / 18k / 30k |
+
+- Annual support is 20% of the buy-outright price on every tier.
+- Buy-outright rows include onboarding and training (`setup_fee` 0).
+- Paying 12 months upfront gets 2 months free (`discount_rules`
+  `{"type":"PREPAY_FREE_MONTHS","min_months":12,"free_months":2}`, read by `PaidMonths` in
+  `billing_cycle.go`). Add-ons are still billed for the full period.
+- The onboarding fee is waived on 6+ months prepaid, or 3+ months on Lite (plan metadata
+  `setup_fee_waiver_min_months`, copied onto the subscription at create, plan change and admin
+  assign). With a 3-month waiver the subscribe page also offers a Quarterly period.
+- Professional allows 5 outlets (was 3).
+- `tier_order` is the logical tier + 1 (Lite 1, Basic 2, Pro 3, Gold 4), because 0 is the exempt
+  sentinel and the DB requires `tier_order > 0`.
+
+**Lite ("wakulima", `plans_powersuite_lite.go`)** keeps the daily work of a small shop or kiosk
+running and nothing more: POS (orders, receipts, shift and daily reports, M-Pesa, offline sync),
+stock tracking, purchase orders and stock take, basic Treasury (wallet, collections, eTIMS,
+invoices, transaction reports) and CRM contacts only, with no loyalty or campaigns. Its caps:
+
+| Limit | Lite |
+|---|---|
+| Outlets, admins, devices, warehouses | 1 each |
+| Staff / cashiers | 3 / 1 (hospitality 2 cashiers, 10 tables) |
+| SKUs / suppliers / contacts | 500 / 5 / 100 |
+| Orders a month | 300 |
+| Sales (transactions) a month | 3,000, never blocked: sales over the cap are billed as overage without the opt-in (`NeverBlocks` in `billing/overage_eligibility.go`) |
+
+**Services each PowerSuite tier opens (decision 2026-11-05, Lite added 2026-12-09):**
 
 | Tier | Services |
 |---|---|
+| 0 Lite | POS, Inventory, Books (basic), CRM contacts |
 | 1 Basic | POS, Inventory, Books (basic) |
 | 2 Professional | Tier 1 plus Online ordering, Logistics, Marketflow |
 | 3 Gold | Tier 2 plus ERP, Projects |
@@ -53,7 +83,10 @@ On an upgrade nothing is replayed, and none is needed: the storefront reads item
 inventory, POS has kept contacts current, logistics pulls outlets every 6 hours, and users appear when
 they first sign in.
 
-**Support-fee schedule revised 2026-09-11** (was 9k/19k/30k hosp, 9k/18k/30k duka+dawa) — capped
+**Support-fee schedule revised again 2026-12-09**: 20% of the licence (5.4k/9k/18k/30k), replacing
+the 2026-09-11 schedule below for PowerSuite. Library keeps its own schedule.
+
+**Support-fee schedule revised 2026-09-11** (was 9k/19k/30k hosp, 9k/18k/30k duka+dawa), capped
 at 25k/yr platform-wide across every PowerSuite family, per the same schedule now also seeded
 for Library (`SUPPORT_LIBRARY_{STARTER,GROWTH,PROFESSIONAL}`, `plans_library_support.go`,
 new — Library had no annual support plan before). `SUPPORT_ERP_*` (`plans_erp.go`) is a
@@ -62,10 +95,11 @@ intentionally NOT part of this schedule — a PowerSuite one-time tenant only ev
 `SUPPORT_{HOSP,DUKA,DAWA}_*` row, never `SUPPORT_ERP_*`, so there's no collision.
 
 - **Billing periods:** every recurring tier is ONE monthly-priced row; the tenant chooses
-  MONTHLY / SEMI_ANNUAL / ANNUAL at subscribe/renew (price = months × base; ≥6 months waives
-  the setup fee — `billing_cycle.go`). Only the `_ONE_TIME` rows are period-less.
+  MONTHLY / SEMI_ANNUAL / ANNUAL at subscribe/renew (price = paid months × base, where 12
+  months pays for 10; the waiver threshold is per plan, see above). Only the `_ONE_TIME` rows
+  are period-less.
 - **`_ONE_TIME` licenses** (`POWERSUITE_{FAM}_{TIER}_ONE_TIME`): perpetual, mirror the
-  recurring tier's features/limits exactly; tier setup fee charged inline on top.
+  recurring tier's features/limits exactly; onboarding included since 2026-12-09.
 - **`SUPPORT_{FAM}_{TIER}`**: ANNUAL, entitlement-only (no gating features), `is_public=false`,
   `metadata.support_plan=true`, excluded from `retireAnnualPlanRows`.
   The listed price is the yearly list price. Each tenant is billed through a STANDARD support
@@ -153,6 +187,7 @@ tier 3 treasury set from Growth). Limits are `erpLimits(tier)` plus `max_units`.
 
 | Plan | KES / month | Units | ERP employees | Staff users | Adds |
 |---|---|---|---|---|---|
+| `MASKANI_LITE` (2026-12-09) | 3,500 | 30 | 25 | 10 | Starter's features for a small landlord, capped at 30 units |
 | `MASKANI_STARTER` | 10,000 | 150 | 25 | 10 | All release 1 modules, payroll, leave, attendance, single level approvals |
 | `MASKANI_GROWTH` | 20,000 | 400 | 75 | 30 | Budgeting, approval workflows, asset management, BI reports, marketplace listings |
 | `MASKANI_PROFESSIONAL` | 35,000 | 1,000 | 200 | 100 | API access, custom workflows, audit trail, priority support |

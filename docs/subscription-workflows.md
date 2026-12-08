@@ -217,15 +217,19 @@ Tenant continues using platform uninterrupted
 Every recurring plan is priced **per month** (`base_price`); the tenant chooses the billing
 period at subscribe/renew time (`billing_cycle` on the tenant subscription — there are no
 separate per-cycle plan rows; the legacy `*_YEARLY` rows are retired by the seed). The
-period price is exactly `months × base_price` — no automatic discount.
+period price is `paid months × base_price`. Paid months equal the period's months unless the
+plan carries a `PREPAY_FREE_MONTHS` discount rule (the PowerSuite families since 2026-12-09:
+12 months upfront pays for 10). `PaidMonths` in `billing_cycle.go` applies it at checkout, on
+the renewal invoice, on standing orders, on plan-change invoices and in upgrade proration.
+Add-ons are billed for the full period.
 
 | Cycle | Months | Period added | One-time setup fee |
 |---|---|---|---|
 | `MONTHLY` | 1 | +1 month | Charged on first invoice/checkout |
-| `QUARTERLY` (legacy) | 3 | +3 months | Charged on first invoice/checkout |
+| `QUARTERLY` | 3 | +3 months | Waived where the plan's threshold is 3 (Lite), else charged |
 | `SEMI_ANNUAL` | 6 | +6 months | **WAIVED** (≥ 6 months) |
 | `ANNUAL` | 12 | +12 months | **WAIVED** (≥ 6 months) |
-| `ONE_TIME` | — | No renewal (perpetual) | Per-plan (licence fee) |
+| `ONE_TIME` | — | No renewal (perpetual) | Per plan (PowerSuite licences include onboarding) |
 
 **Setup fee, once only (`internal/modules/subscriptions/setup_fee.go`):** the fee is charged
 on the tenant's first paid period and never again, so upgrades, downgrades, renewals and
@@ -237,8 +241,11 @@ paid does not bill them. `GET /api/v1/subscription/setup-fee?plan_code=` returns
 checkout will charge, and the subscribe page shows that figure.
 
 **Setup-fee waiver (`internal/modules/subscriptions/billing_cycle.go`):** paying for
-`SetupFeeWaiverMonths` (6) or more months up front waives the one-time setup/installation
-fee entirely — it never appears on the invoice or checkout total. The waiver is stamped in
+the plan's waiver threshold or more months up front waives the one-time onboarding and
+training fee entirely. The threshold is plan metadata `setup_fee_waiver_min_months` (6 when
+unset, 3 on PowerSuite Lite), copied onto the subscription at create, plan change and admin
+assign so renewals and coupons read it from the subscription (`WaiverMonths`). A one-time
+licence never waives. The fee — it never appears on the invoice or checkout total. The waiver is stamped in
 subscription metadata (`setup_fee_waived`, `setup_fee_waived_amount`,
 `setup_fee_waiver_reason`) and `setup_fee_amount` is zeroed. **Discount exclusivity:** a
 subscription with an active waiver gets no other special discount — coupon redemption is

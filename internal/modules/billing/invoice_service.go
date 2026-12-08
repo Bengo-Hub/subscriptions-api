@@ -100,19 +100,26 @@ func (s *InvoiceService) buildLines(ctx context.Context, sub *ent.TenantSubscrip
 
 	// Base plan line (VAT applied exclusive per the platform-seeded VAT-16 default).
 	// base_price is per MONTH; the line bills the tenant's chosen billing period
-	// (quantity = months: MONTHLY=1, SEMI_ANNUAL=6, ANNUAL=12) — no automatic discount.
+	// (quantity = months: MONTHLY=1, SEMI_ANNUAL=6, ANNUAL=12), less the free months of the
+	// plan's PREPAY_FREE_MONTHS rule (12 months bills 10 where the plan carries it).
 	months := subscriptions.BillingCycleMonths(string(sub.BillingCycle))
 	if months <= 0 {
 		months = 1
 	}
+	paidMonths := subscriptions.PaidMonths(string(sub.BillingCycle), plan.DiscountRules)
 	unitPrice := subscriptions.EffectivePrice(sub, plan)
+	desc := fmt.Sprintf("Subscription: %s (%s — %d month(s) × %s %.2f)", plan.Name, sub.BillingCycle, paidMonths, currency, unitPrice)
+	if paidMonths < months {
+		desc = fmt.Sprintf("Subscription: %s (%s — %d months, %d free; %d month(s) × %s %.2f)",
+			plan.Name, sub.BillingCycle, months, months-paidMonths, paidMonths, currency, unitPrice)
+	}
 	lines = append(lines, map[string]any{
-		"description": fmt.Sprintf("Subscription: %s (%s — %d month(s) × %s %.2f)", plan.Name, sub.BillingCycle, months, currency, unitPrice),
-		"quantity":    months,
+		"description": desc,
+		"quantity":    paidMonths,
 		"unit_price":  unitPrice,
 		"tax_rate":    s.vatRate,
 	})
-	taxable += unitPrice * float64(months)
+	taxable += unitPrice * float64(paidMonths)
 
 	// ISP Billing usage charges (service_tag "isp_billing"): threshold-gated service
 	// charge on monthly hotspot sales + per-active-PPPoE-subscriber fee, read from the
@@ -139,10 +146,12 @@ func (s *InvoiceService) buildLines(ctx context.Context, sub *ent.TenantSubscrip
 
 	// One-time setup/onboarding fee — billed once on the first invoice only.
 	// Guarded by setup_fee_charged_at (nil = not yet charged); never recurs on renewal.
-	// Waived entirely (never on the invoice) for billing periods of 6+ months.
+	// Waived entirely (never on the invoice) for billing periods of the plan's waiver length
+	// (6+ months by default, 3+ on PowerSuite Lite). Clients see it as the onboarding and
+	// training fee (pricing guide, 2026-12-07).
 	if s.svc.SetupFeeDue(ctx, sub) {
 		lines = append(lines, map[string]any{
-			"description": fmt.Sprintf("One-time setup fee: %s", plan.Name),
+			"description": fmt.Sprintf("One-time onboarding and training fee: %s", plan.Name),
 			"quantity":    1,
 			"unit_price":  sub.SetupFeeAmount,
 			"tax_rate":    s.vatRate,
