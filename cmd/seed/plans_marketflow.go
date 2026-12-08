@@ -85,8 +85,8 @@ func marketflowPlanFeatures(tier int) []string {
 	case tier <= 1:
 		// Free tier (owner, 2026-11-11): the public page, contacts, leads and short links only;
 		// campaigns, funnels, the AI chat agent and the rest start at Lite.
-		return unionFeatures(unionFeatures([]string{"contact_management", "lead_management", "shortlinks", "profile_pages"}, marketflowAIFeatures(tier)),
-			marketflowStudioFeatures(tier))
+		return unionFeatures(unionFeatures(unionFeatures([]string{"contact_management", "lead_management", "shortlinks", "profile_pages"}, marketflowAIFeatures(tier)),
+			marketflowStudioFeatures(tier)), marketflowSEOFeatures(tier))
 	case tier == 2:
 		crm = unionFeatures(psCRMBlock(1), []string{
 			"landing_pages", "funnel_builder", "ai_chat_agent", "whatsapp_integration",
@@ -112,7 +112,20 @@ func marketflowPlanFeatures(tier int) []string {
 		f = unionFeatures(f, []string{"autopilot_auto_publish"})
 	}
 	f = unionFeatures(f, marketflowStudioFeatures(tier))
+	f = unionFeatures(f, marketflowSEOFeatures(tier))
 	return unionFeatures(f, marketflowAdsFeatures(tier))
+}
+
+// marketflowSEOFeatures are Search Console and Google Business Profile (owner, 2026-12-07,
+// marketflow decision 272): search results and Business Profile posts on every tier; automatic
+// review replies (4 and 5 stars), automatic profile sync and search terms fed into the ads from
+// Growth. The sitemap and indexing need no code: every business has them.
+func marketflowSEOFeatures(tier int) []string {
+	f := []string{"marketflow_search_insights", "marketflow_gbp_posts"}
+	if tier >= 3 {
+		f = append(f, "marketflow_review_autoreply", "marketflow_profile_autosync", "marketflow_search_terms_ads")
+	}
+	return f
 }
 
 // marketflowStudioFeatures are the Studio tools by tier (owner, 2026-12-03): remixing an ad on

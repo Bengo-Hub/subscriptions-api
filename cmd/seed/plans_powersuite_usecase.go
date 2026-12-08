@@ -200,6 +200,7 @@ func psAutopilotFeatures(tier int) []string {
 	// The ad optimisations of the matching MarketFlow tier come along (owner, 2026-12-01), and so
 	// do its Studio tools (owner, 2026-12-03).
 	f = append(f, marketflowStudioFeatures(mf)...)
+	f = append(f, marketflowSEOFeatures(mf)...)
 	return append(f, marketflowAdsFeatures(mf)...)
 }
 

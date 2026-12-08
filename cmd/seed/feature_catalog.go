@@ -464,6 +464,18 @@ var featureCatalog = mergeSharedCodes(func() []catalogEntry {
 		feat("marketflow_upload_posting", marketflow, "AI Studio", "Post Your Own Uploads").
 			described("Post a video or poster you made yourself with the same captions, hashtags and best times as a Studio ad, at no AI credit cost. Without it each platform costs AI credits."),
 
+		// Search Console and Google Business Profile (owner, 2026-12-07, marketflow decision 272).
+		feat("marketflow_search_insights", marketflow, "Search", "Google Search Results").
+			described("See the searches that bring people to your page and funnels, from Google Search Console."),
+		feat("marketflow_gbp_posts", marketflow, "Search", "Google Business Profile Posts").
+			described("Post your approved updates, offers and events to your Google Business Profile with your booking or shop link."),
+		feat("marketflow_review_autoreply", marketflow, "Search", "Automatic Google Review Replies").
+			described("Your assistant answers 4 and 5 star Google reviews for you; lower ratings wait for you and open a follow-up."),
+		feat("marketflow_profile_autosync", marketflow, "Search", "Business Profile Auto Sync").
+			described("Keep your Google Business Profile hours, phone, website and services in step with MarketFlow without approving each change."),
+		feat("marketflow_search_terms_ads", marketflow, "Search", "Search Terms in Your Ads").
+			described("The searches people already use to find you become search themes, page ideas and ad text."),
+
 		// ─── TruLoad (Weighbridge) ────────────────────────────────────────────
 		feat("commercial_weighing", truload, "Weighbridge", "Commercial Weighing"),
 		feat("enforcement_weighing", truload, "Weighbridge", "Enforcement Weighing"),
