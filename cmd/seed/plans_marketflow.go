@@ -185,6 +185,9 @@ func marketflowAdsFeatures(tier int) []string {
 	}
 	if tier >= 3 {
 		f = append(f, "ads_google_images", "ads_asset_uploads")
+		// One Meta boost that mixes several hooks and videos and reads back which one won
+		// (owner, 2026-12-08: dynamic creative, Growth and up).
+		f = append(f, "marketflow_dynamic_creative")
 	}
 	if tier >= 4 {
 		f = append(f, "ads_cross_share", "ads_crm_signals", "ads_check_now")

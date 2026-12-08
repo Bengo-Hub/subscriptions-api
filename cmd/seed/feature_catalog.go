@@ -434,6 +434,9 @@ var featureCatalog = mergeSharedCodes(func() []catalogEntry {
 			described("Your leads' interests and your won deals become an audience signal on your Google campaigns."),
 		feat("ads_check_now", marketflow, "Ads", "Check Now").
 			described("Run the ad checks and retry refused changes at any time instead of waiting for the daily run."),
+		// Meta dynamic creative (owner, 2026-12-08): Growth and up; marketflow-api adsmanager.
+		feat("marketflow_dynamic_creative", marketflow, "Ads", "Test My Hooks and Videos").
+			described("One Meta website ad mixes your hooks and videos, Meta shows the best mix to each person, and MarketFlow reads back which hook and video won so your next ads start from it. Needs your Meta pixel."),
 		lim("max_library_files", marketflow, "Limits", "Kept Files", "").
 			described("How many files you can keep: Brand images plus approved Studio videos and posters."),
 		lim("max_library_mb", marketflow, "Limits", "Kept Storage", "MB").
