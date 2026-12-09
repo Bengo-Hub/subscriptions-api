@@ -33,8 +33,8 @@ Chemist.
 
 | Family | Code prefix | Lite /mo (onboarding) | Basic /mo (onboarding) | Professional /mo (onboarding) | Gold /mo (onboarding) | Buy outright Lite/Basic/Pro/Gold | Annual support Lite/Basic/Pro/Gold |
 |---|---|---|---|---|---|---|---|
-| Hospitality | `POWERSUITE_HOSP_` | 1,500 (2.5k) | 2,500 (5k) | 4,000 (10k) | 6,500 (20k) | 27k / 45k / 90k / 150k | 5.4k / 9k / 18k / 30k |
-| Retail (Duka) | `POWERSUITE_DUKA_` | 1,500 (2.5k) | 2,500 (5k) | 4,000 (10k) | 6,500 (20k) | 27k / 45k / 90k / 150k | 5.4k / 9k / 18k / 30k |
+| Hospitality | `POWERSUITE_HOSP_` | 1,500 (2.5k) | 2,500 (5k) | 4,000 (10k) | 6,500 (20k) | 27k / 45k / 90k / 250k | 5.4k / 9k / 18k / 50k |
+| Retail (Duka) | `POWERSUITE_DUKA_` | 1,500 (2.5k) | 2,500 (5k) | 4,000 (10k) | 6,500 (20k) | 27k / 45k / 90k / 250k | 5.4k / 9k / 18k / 50k |
 
 - Annual support is 20% of the buy-outright price on every tier.
 - Buy-outright rows include onboarding and training (`setup_fee` 0).
@@ -83,7 +83,7 @@ On an upgrade nothing is replayed, and none is needed: the storefront reads item
 inventory, POS has kept contacts current, logistics pulls outlets every 6 hours, and users appear when
 they first sign in.
 
-**Support-fee schedule revised again 2026-12-09**: 20% of the licence (5.4k/9k/18k/30k), replacing
+**Support-fee schedule revised again 2026-12-09**: 20% of the licence (5.4k/9k/18k/50k; Gold licence 250k per the public pricing guide), replacing
 the 2026-09-11 schedule below for PowerSuite. Library keeps its own schedule.
 
 **Support-fee schedule revised 2026-09-11** (was 9k/19k/30k hosp, 9k/18k/30k duka+dawa), capped

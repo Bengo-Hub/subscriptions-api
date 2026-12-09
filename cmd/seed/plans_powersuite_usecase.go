@@ -457,16 +457,16 @@ var useCaseFamilies = []useCaseFamily{
 		features:  hospSuiteFeatures,
 		monthly:   [useCaseTierCount]float64{1500, 2500, 4000, 6500},
 		setupFees: [useCaseTierCount]float64{2500, 5000, 10000, 20000},
-		oneTime:   [useCaseTierCount]float64{27000, 45000, 90000, 150000},
-		support:   [useCaseTierCount]float64{5400, 9000, 18000, 30000},
+		oneTime:   [useCaseTierCount]float64{27000, 45000, 90000, 250000},
+		support:   [useCaseTierCount]float64{5400, 9000, 18000, 50000},
 	},
 	{
 		key: "duka", code: "DUKA", label: "Retail (Duka)", useCase: "retail",
 		features:  dukaSuiteFeatures,
 		monthly:   [useCaseTierCount]float64{1500, 2500, 4000, 6500},
 		setupFees: [useCaseTierCount]float64{2500, 5000, 10000, 20000},
-		oneTime:   [useCaseTierCount]float64{27000, 45000, 90000, 150000},
-		support:   [useCaseTierCount]float64{5400, 9000, 18000, 30000},
+		oneTime:   [useCaseTierCount]float64{27000, 45000, 90000, 250000},
+		support:   [useCaseTierCount]float64{5400, 9000, 18000, 50000},
 	},
 }
 
