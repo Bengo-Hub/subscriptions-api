@@ -35,7 +35,8 @@ func TestPowerSuiteTierServices(t *testing.T) {
 		liteTier: {"pos", "inventory", "treasury", "marketflow"},
 		1:        {"pos", "inventory", "treasury", "marketflow"},
 		2: {"pos", "inventory", "treasury", "ordering", "logistics", "marketflow"},
-		3: {"pos", "inventory", "treasury", "ordering", "logistics", "marketflow", "erp", "projects"},
+		3: {"pos", "inventory", "treasury", "ordering", "logistics", "marketflow"},
+		4: {"pos", "inventory", "treasury", "ordering", "logistics", "marketflow", "erp", "projects"},
 	}
 	for _, fam := range useCaseFamilies {
 		for tier, services := range want {
@@ -174,16 +175,16 @@ func TestCatalogHasOneEntryPerCode(t *testing.T) {
 	}
 }
 
-// PowerSuite plans open ERP and Projects only at tier 3; the standalone ERP family keeps its own
-// tiers.
-func TestPowerSuiteErpAndProjectsStartAtTier3(t *testing.T) {
+// PowerSuite plans open ERP and Projects only at Enterprise (owner, 9 December 2026: no plan with
+// ERP under 8,000); the standalone ERP family keeps its own tiers.
+func TestPowerSuiteErpAndProjectsStartAtEnterprise(t *testing.T) {
 	erpCodes := []string{"hr_management", "leave_management", "attendance", "project_management", "task_tracking"}
 	suites := map[string]func(int) []string{
 		"hospitality": hospSuiteFeatures,
 		"retail":      dukaSuiteFeatures,
 	}
 	for name, suite := range suites {
-		for _, tier := range []int{1, 2} {
+		for _, tier := range []int{1, 2, goldTier} {
 			feats := suite(tier)
 			for _, code := range erpCodes {
 				if contains(feats, code) {
@@ -191,11 +192,15 @@ func TestPowerSuiteErpAndProjectsStartAtTier3(t *testing.T) {
 				}
 			}
 		}
-		feats := suite(3)
+		feats := suite(enterpriseTier)
 		for _, code := range []string{"hr_management", "payroll", "project_management", "gantt_chart"} {
 			if !contains(feats, code) {
-				t.Errorf("%s tier 3 must include %s", name, code)
+				t.Errorf("%s Enterprise must include %s", name, code)
 			}
+		}
+		// Gold keeps budgets through treasury_budgets once the ERP block left it.
+		if !contains(suite(goldTier), "treasury_budgets") {
+			t.Errorf("%s Gold must keep treasury budgets", name)
 		}
 	}
 	if !contains(erpFeatures(2), "project_management") {

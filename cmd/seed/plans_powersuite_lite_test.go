@@ -95,21 +95,21 @@ func TestPowerSuiteSaleCapAlwaysHasOverage(t *testing.T) {
 	}
 }
 
-// Prices decided on 2026-12-09.
+// Prices decided on 2026-12-09, Enterprise added the same day.
 func TestPowerSuitePricing(t *testing.T) {
 	for _, fam := range useCaseFamilies {
-		if fam.monthly != [useCaseTierCount]float64{1500, 2500, 4000, 6500} {
+		if fam.monthly != [useCaseTierCount]float64{1500, 2500, 4000, 6500, 8500} {
 			t.Errorf("%s monthly = %v", fam.key, fam.monthly)
 		}
-		if fam.setupFees != [useCaseTierCount]float64{2500, 5000, 10000, 20000} {
+		if fam.setupFees != [useCaseTierCount]float64{2500, 5000, 10000, 20000, 20000} {
 			t.Errorf("%s onboarding = %v", fam.key, fam.setupFees)
 		}
 		// Maintenance is 20% of the licence for Lite, Basic and Pro; Gold is 30,000 on a
-		// 250,000 licence (owner, 2026-12-09).
-		if fam.oneTime != [useCaseTierCount]float64{27000, 45000, 90000, 250000} {
+		// 250,000 licence and Enterprise 45,000 on a 285,000 licence (owner, 2026-12-09).
+		if fam.oneTime != [useCaseTierCount]float64{27000, 45000, 90000, 250000, 285000} {
 			t.Errorf("%s one-time = %v", fam.key, fam.oneTime)
 		}
-		if fam.support != [useCaseTierCount]float64{5400, 9000, 18000, 30000} {
+		if fam.support != [useCaseTierCount]float64{5400, 9000, 18000, 30000, 45000} {
 			t.Errorf("%s maintenance = %v", fam.key, fam.support)
 		}
 		if fam.oneTime[liteTier] != 27000 {

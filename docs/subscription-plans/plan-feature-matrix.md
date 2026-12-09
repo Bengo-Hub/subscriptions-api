@@ -31,10 +31,20 @@ alongside ERP). Plan rows evolved IN PLACE from the POS product lines
 now share one price list, and the Dawa (pharmacy) family is deleted outright: pharmacies use Afya
 Chemist.
 
-| Family | Code prefix | Lite /mo (onboarding) | Basic /mo (onboarding) | Professional /mo (onboarding) | Gold /mo (onboarding) | Buy outright Lite/Basic/Pro/Gold | Annual support Lite/Basic/Pro/Gold |
-|---|---|---|---|---|---|---|---|
-| Hospitality | `POWERSUITE_HOSP_` | 1,500 (2.5k) | 2,500 (5k) | 4,000 (10k) | 6,500 (20k) | 27k / 45k / 90k / 250k | 5.4k / 9k / 18k / 30k |
-| Retail (Duka) | `POWERSUITE_DUKA_` | 1,500 (2.5k) | 2,500 (5k) | 4,000 (10k) | 6,500 (20k) | 27k / 45k / 90k / 250k | 5.4k / 9k / 18k / 30k |
+| Family | Code prefix | Lite /mo (onboarding) | Basic /mo (onboarding) | Professional /mo (onboarding) | Gold /mo (onboarding) | Enterprise /mo (onboarding) | Buy outright Lite/Basic/Pro/Gold/Enterprise | Annual support Lite/Basic/Pro/Gold/Enterprise |
+|---|---|---|---|---|---|---|---|---|
+| Hospitality | `POWERSUITE_HOSP_` | 1,500 (2.5k) | 2,500 (5k) | 4,000 (10k) | 6,500 (20k) | 8,500 (20k) | 27k / 45k / 90k / 250k / 285k | 5.4k / 9k / 18k / 30k / 45k |
+| Retail (Duka) | `POWERSUITE_DUKA_` | 1,500 (2.5k) | 2,500 (5k) | 4,000 (10k) | 6,500 (20k) | 8,500 (20k) | 27k / 45k / 90k / 250k / 285k | 5.4k / 9k / 18k / 30k / 45k |
+
+**Enterprise tier added 2026-12-09 (owner):** no plan with ERP features costs under 8,000, so ERP
+(payroll, HR, leave) and Projects moved from Gold to the new Enterprise tier. Gold keeps the shop
+floor, full books, bank reconciliation and budgets (`treasury_budgets`) for up to 10 branches and
+warehouses. Enterprise has unlimited branches and payroll for 20 employees; each extra employee is
+KES 250 a month (`overage_employee_price_per_month`). Enterprise takes the id namespace
+`pos:<family>:SUITE_ENTERPRISE`, because Gold keeps the historical `ENTERPRISE` segment.
+ERP Starter and Growth include Gold (10 branches); Professional and Enterprise include PowerSuite
+Enterprise (unlimited); every ERP tier bills KES 250 a month per employee above its limit.
+`TestEnterpriseTierAndGoldCaps` checks these rules.
 
 - Annual support is 20% of the buy-outright price on every tier.
 - Buy-outright rows include onboarding and training (`setup_fee` 0).
@@ -45,7 +55,7 @@ Chemist.
   `setup_fee_waiver_min_months`, copied onto the subscription at create, plan change and admin
   assign). With a 3-month waiver the subscribe page also offers a Quarterly period.
 - Professional allows 5 outlets (was 3).
-- `tier_order` is the logical tier + 1 (Lite 1, Basic 2, Pro 3, Gold 4), because 0 is the exempt
+- `tier_order` is the logical tier + 1 (Lite 1, Basic 2, Pro 3, Gold 4, Enterprise 5), because 0 is the exempt
   sentinel and the DB requires `tier_order > 0`.
 
 **Lite ("wakulima", `plans_powersuite_lite.go`)** keeps the daily work of a small shop or kiosk
@@ -68,7 +78,8 @@ invoices, transaction reports) and CRM contacts only, with no loyalty or campaig
 | 0 Lite | POS, Inventory, Books (basic), CRM contacts |
 | 1 Basic | POS, Inventory, Books (basic) |
 | 2 Professional | Tier 1 plus Online ordering, Logistics, Marketflow |
-| 3 Gold | Tier 2 plus ERP, Projects |
+| 3 Gold | Tier 2 plus full books, bank reconciliation and budgets, up to 10 branches |
+| 4 Enterprise | Gold plus ERP (payroll, HR, leave) and Projects, unlimited branches |
 
 A service opens only through a feature code that belongs to it alone. A code several services list
 (`mpesa_integration`, `customer_management`, `basic_analytics`, the `basic_*_access` codes) carries the
@@ -83,7 +94,7 @@ On an upgrade nothing is replayed, and none is needed: the storefront reads item
 inventory, POS has kept contacts current, logistics pulls outlets every 6 hours, and users appear when
 they first sign in.
 
-**Support-fee schedule revised again 2026-12-09**: 20% of the licence for Lite, Basic and Pro (5.4k/9k/18k); Gold stays at 30k on its 250k licence (owner, 2026-12-09), replacing
+**Support-fee schedule revised again 2026-12-09**: 20% of the licence for Lite, Basic and Pro (5.4k/9k/18k); Gold stays at 30k on its 250k licence and Enterprise is 45k on its 285k licence (owner, 2026-12-09), replacing
 the 2026-09-11 schedule below for PowerSuite. Library keeps its own schedule.
 
 **Support-fee schedule revised 2026-09-11** (was 9k/19k/30k hosp, 9k/18k/30k duka+dawa), capped

@@ -58,6 +58,7 @@ func seedBundles(ctx context.Context, tx *ent.Tx) error {
 				{PlanCode: "POWERSUITE_HOSP_BASIC", MonthlyPrice: 2500, YearlyPrice: 30000},
 				{PlanCode: "POWERSUITE_HOSP_PRO", MonthlyPrice: 4000, YearlyPrice: 48000},
 				{PlanCode: "POWERSUITE_HOSP_GOLD", MonthlyPrice: 6500, YearlyPrice: 78000},
+				{PlanCode: "POWERSUITE_HOSP_ENTERPRISE", MonthlyPrice: 8500, YearlyPrice: 102000},
 			},
 			sortOrder: 2,
 		},
@@ -78,7 +79,8 @@ func seedBundles(ctx context.Context, tx *ent.Tx) error {
 			tiers: []schema.BundleTier{
 				{PlanCode: "POWERSUITE_DUKA_BASIC", MonthlyPrice: 2500, YearlyPrice: 30000},
 				{PlanCode: "POWERSUITE_DUKA_PRO", MonthlyPrice: 4000, YearlyPrice: 48000},
-				{PlanCode: "POWERSUITE_DUKA_GOLD", MonthlyPrice: 8500, YearlyPrice: 102000},
+				{PlanCode: "POWERSUITE_DUKA_GOLD", MonthlyPrice: 6500, YearlyPrice: 78000},
+				{PlanCode: "POWERSUITE_DUKA_ENTERPRISE", MonthlyPrice: 8500, YearlyPrice: 102000},
 			},
 			sortOrder: 3,
 		},

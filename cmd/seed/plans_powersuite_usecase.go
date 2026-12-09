@@ -184,7 +184,7 @@ func psSuiteCRMBlock(tier int) []string {
 // and unlimited CRM limits, which is MarketFlow Business. Basic (tier 1) has no CRM, so no Autopilot.
 // It lives here and not in psCRMBlock because the standalone MarketFlow plans build on psCRMBlock
 // with their own Autopilot ladder.
-var psMarketflowTier = map[int]int{2: 3, 3: 5}
+var psMarketflowTier = map[int]int{2: 3, 3: 5, 4: 5}
 
 // psAutopilotFeatures is what a PowerSuite tier gets of Autopilot: the features of its matching
 // MarketFlow tier (marketflow_autopilot, and autopilot_auto_publish from MarketFlow Pro up).
@@ -229,18 +229,21 @@ func psAutopilotLimits(tier int) map[string]any {
 // the shop floor and the books; HR, payroll and project modules start at tier 3, so a tier 2
 // tenant gets no erp or projects service access at all. The standalone ERP family keeps its own
 // tiers through erpFeatures, which uses psProjectsBlock directly.
+// Owner, 9 December 2026: no plan with ERP may cost under 8,000, so ERP and Projects moved from
+// Gold to the new Enterprise tier (8,500). Gold keeps the shop floor, the books, bank
+// reconciliation and budgets.
 func psSuiteERPBlock(tier int) []string {
-	if tier < 3 {
+	if tier < enterpriseTier {
 		return nil
 	}
-	return psERPBlock(tier)
+	return psERPBlock(goldTier)
 }
 
 func psSuiteProjectsBlock(tier int) []string {
-	if tier < 3 {
+	if tier < enterpriseTier {
 		return nil
 	}
-	return psProjectsBlock(tier)
+	return psProjectsBlock(goldTier)
 }
 
 // psTreasuryBlock — Treasury coverage per tier.
@@ -273,8 +276,9 @@ func psTreasuryBlock(tier int, vendorAtT1 bool) []string {
 	if tier >= 3 {
 		// escrow_management: holding customers' money for beneficiaries is a tier 3 (Gold)
 		// treasury feature in every family (2026-10-07), as on the ERP suite.
+		// treasury_budgets keeps budgets on Gold now that the ERP block (budgeting) is Enterprise only.
 		base = append(base, "vouchers", "reconciliation", "basic_reconciliation", "audit_trail",
-			"financial_planning", "bi_reports", "escrow_management")
+			"financial_planning", "bi_reports", "escrow_management", "treasury_budgets")
 	}
 	return base
 }
@@ -358,8 +362,10 @@ func suiteServicesText(tier int) string {
 		return "POS, inventory, basic books and MarketFlow Starter"
 	case tier < 3:
 		return "POS, inventory, books, online ordering, logistics and CRM"
+	case tier == goldTier:
+		return "POS, inventory, full books with bank reconciliation and budgets, online ordering, logistics and CRM for up to 10 branches"
 	}
-	return "POS, inventory, books, online ordering, logistics, CRM, ERP and projects"
+	return "POS, inventory, books, online ordering, logistics, CRM, payroll, HR and projects for unlimited branches"
 }
 
 // useCaseSuiteLimits — powerSuiteLimits(tier) overlaid with family-specific POS caps.
@@ -385,6 +391,30 @@ func useCaseSuiteLimits(family string, tier int) map[string]any {
 	if tier == liteTier {
 		return liteSuiteLimits(family)
 	}
+	return tierCaps(tier, familySuiteLimits(family, tier))
+}
+
+// Gold runs up to 10 branches and warehouses with no payroll; Enterprise is unlimited with payroll
+// for 20 employees, then each extra employee is billed monthly (owner, 9 December 2026).
+const (
+	goldBranchLimit           = 10
+	enterpriseEmployeesIncl   = 20
+	extraEmployeePriceMonthly = 250
+)
+
+func tierCaps(tier int, l map[string]any) map[string]any {
+	switch tier {
+	case goldTier:
+		l["max_outlets"], l["inventory_max_warehouses"] = goldBranchLimit, goldBranchLimit
+		delete(l, "max_employees")
+	case enterpriseTier:
+		l["max_employees"] = enterpriseEmployeesIncl
+		l["overage_employee_price_per_month"] = extraEmployeePriceMonthly
+	}
+	return l
+}
+
+func familySuiteLimits(family string, tier int) map[string]any {
 	base := powerSuiteLimits(tier)
 	if tier == 1 {
 		// Tier 1 has no logistics or CRM, so it carries no limits for them.
@@ -443,8 +473,14 @@ type useCaseFamily struct {
 	support   [useCaseTierCount]float64 // yearly maintenance from year 2 of a licence
 }
 
-// useCaseTierCount is the number of tiers per family (Lite, Basic, Professional, Gold).
-const useCaseTierCount = 4
+// useCaseTierCount is the number of tiers per family (Lite, Basic, Professional, Gold, Enterprise).
+const useCaseTierCount = 5
+
+// goldTier and enterpriseTier are the logical tiers of Gold and Enterprise.
+const (
+	goldTier       = 3
+	enterpriseTier = 4
+)
 
 // Prices from the Codevertex Pricing Guide (2026-12-07) as decided by the owner on 2026-12-09:
 // Gold is 6,500 in both families (Duka was 8,500); Lite onboarding is 2,500 (waived on 3+ months,
@@ -455,28 +491,29 @@ var useCaseFamilies = []useCaseFamily{
 	{
 		key: "hosp", code: "HOSP", label: "Hospitality", useCase: "hospitality",
 		features:  hospSuiteFeatures,
-		monthly:   [useCaseTierCount]float64{1500, 2500, 4000, 6500},
-		setupFees: [useCaseTierCount]float64{2500, 5000, 10000, 20000},
-		oneTime:   [useCaseTierCount]float64{27000, 45000, 90000, 250000},
-		support:   [useCaseTierCount]float64{5400, 9000, 18000, 30000},
+		monthly:   [useCaseTierCount]float64{1500, 2500, 4000, 6500, 8500},
+		setupFees: [useCaseTierCount]float64{2500, 5000, 10000, 20000, 20000},
+		oneTime:   [useCaseTierCount]float64{27000, 45000, 90000, 250000, 285000},
+		support:   [useCaseTierCount]float64{5400, 9000, 18000, 30000, 45000},
 	},
 	{
 		key: "duka", code: "DUKA", label: "Retail (Duka)", useCase: "retail",
 		features:  dukaSuiteFeatures,
-		monthly:   [useCaseTierCount]float64{1500, 2500, 4000, 6500},
-		setupFees: [useCaseTierCount]float64{2500, 5000, 10000, 20000},
-		oneTime:   [useCaseTierCount]float64{27000, 45000, 90000, 250000},
-		support:   [useCaseTierCount]float64{5400, 9000, 18000, 30000},
+		monthly:   [useCaseTierCount]float64{1500, 2500, 4000, 6500, 8500},
+		setupFees: [useCaseTierCount]float64{2500, 5000, 10000, 20000, 20000},
+		oneTime:   [useCaseTierCount]float64{27000, 45000, 90000, 250000, 285000},
+		support:   [useCaseTierCount]float64{5400, 9000, 18000, 30000, 45000},
 	},
 }
 
-var useCaseTierNames = [useCaseTierCount]string{"Lite", "Basic", "Professional", "Gold"}
-var useCaseTierCodes = [useCaseTierCount]string{"LITE", "BASIC", "PRO", "GOLD"}
+var useCaseTierNames = [useCaseTierCount]string{"Lite", "Basic", "Professional", "Gold", "Enterprise"}
+var useCaseTierCodes = [useCaseTierCount]string{"LITE", "BASIC", "PRO", "GOLD", "ENTERPRISE"}
 
 // legacy POS-line id namespaces — tier index → historical namespace segment. Keeping these
 // preserves the plan UUIDs of the POS_HOSP_/POS_DUKA_ rows being evolved in place. Lite is new
-// and takes its own segment.
-var legacyTierNamespace = [useCaseTierCount]string{"LITE", "STARTER", "PRO", "ENTERPRISE"}
+// and takes its own segment. Gold keeps the historical "ENTERPRISE" segment, so the new Enterprise
+// tier takes "SUITE_ENTERPRISE" and never collides with Gold's plan id.
+var legacyTierNamespace = [useCaseTierCount]string{"LITE", "STARTER", "PRO", "ENTERPRISE", "SUITE_ENTERPRISE"}
 
 // liteSetupFeeWaiverMonths is the upfront period that waives Lite's onboarding fee (pricing
 // guide: "waived on 3+ months upfront"); other tiers use the default of 6.

@@ -65,14 +65,10 @@ func erpLimits(tier int) map[string]any {
 	}
 }
 
-// psTier clamps an ERP tier (1..4) to the PowerSuite tier range (1..3) so the T4
-// Enterprise plan unions the richest (tier-3) PowerSuite coverage.
-func psTier(tier int) int {
-	if tier > 3 {
-		return 3
-	}
-	return tier
-}
+// psTier is the PowerSuite coverage an ERP tier includes: every ERP tier includes at least
+// PowerSuite Gold (owner, 9 December 2026), so all of them take the full tier-3 feature set; the
+// branch limits that separate Gold from Enterprise are set in erpSuiteLimits.
+func psTier(int) int { return 3 }
 
 // erpSuiteFeatures / erpSuiteLimits are the FULL-SUITE feature/limit sets for an ERP
 // tier: the PowerSuite union at the clamped tier merged with the ERP module set.
@@ -81,7 +77,15 @@ func erpSuiteFeatures(tier int) []string {
 	return withMarketflowStarter(unionFeatures(powerSuiteFeatures(psTier(tier)), erpFeatures(tier)))
 }
 func erpSuiteLimits(tier int) map[string]any {
-	return withMarketflowStarterLimits(mergeLimits(powerSuiteLimits(psTier(tier)), erpLimits(tier)))
+	l := withMarketflowStarterLimits(mergeLimits(powerSuiteLimits(psTier(tier)), erpLimits(tier)))
+	// Owner, 9 December 2026: Starter and Growth include PowerSuite Gold (up to 10 branches and
+	// warehouses); Professional and Enterprise include PowerSuite Enterprise (unlimited). Every ERP
+	// tier bills each employee above its limit monthly.
+	if tier <= 2 {
+		l["max_outlets"], l["inventory_max_warehouses"] = goldBranchLimit, goldBranchLimit
+	}
+	l["overage_employee_price_per_month"] = extraEmployeePriceMonthly
+	return l
 }
 
 // unionFeatures merges feature-code slices, preserving order and dropping duplicates.
