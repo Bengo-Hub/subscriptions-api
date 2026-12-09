@@ -45,3 +45,24 @@ func TestEnterpriseTierAndGoldCaps(t *testing.T) {
 		t.Fatal("Enterprise must not reuse Gold's plan id namespace")
 	}
 }
+
+// Every limit key a PowerSuite or ERP plan carries must be in the feature catalog: the seed's
+// validateCatalogLinkage refuses to commit otherwise (it caught overage_employee_price_per_month
+// on prod, 9 December 2026). This runs the same check without a database.
+func TestPlanLimitKeysAreInCatalog(t *testing.T) {
+	check := func(name string, l map[string]any) {
+		for k := range l {
+			if _, ok := limitServiceTag(k); !ok {
+				t.Errorf("%s limit %q is not in the feature catalog", name, k)
+			}
+		}
+	}
+	for _, fam := range useCaseFamilies {
+		for tier := 0; tier < useCaseTierCount; tier++ {
+			check(fam.key+" tier", useCaseSuiteLimits(fam.key, tier))
+		}
+	}
+	for tier := 1; tier <= 4; tier++ {
+		check("erp tier", erpSuiteLimits(tier))
+	}
+}

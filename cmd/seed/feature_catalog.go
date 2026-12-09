@@ -362,6 +362,8 @@ var featureCatalog = mergeSharedCodes(func() []catalogEntry {
 		// core HR and never plan-gated; only sharing and Word export are.
 		feat("document_sharing", erp, "ERP", "Document Share Links & Word Export"),
 		lim("max_employees", erp, "Limits", "Employees", ""),
+		// Each employee above max_employees is billed monthly (owner, 9 December 2026; metering is C35).
+		lim("overage_employee_price_per_month", erp, "Overage", "Extra Employee Overage", "KES / employee / month"),
 		lim("max_departments", erp, "Limits", "Departments", ""),
 		lim("max_payroll_runs_per_month", erp, "Limits", "Payroll Runs", "/ month"),
 
