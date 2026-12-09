@@ -22,6 +22,16 @@ type Config struct {
 	Security     SecurityConfig
 	Services     ServicesConfig
 	EmailLicense EmailLicenseConfig
+	Licence      LicenceConfig
+}
+
+// LicenceConfig drives the offline edition's licences. SigningKey is the base64 Ed25519 seed
+// from a Kubernetes secret; licences stay off while it is empty.
+type LicenceConfig struct {
+	SigningKey   string `envconfig:"LICENCE_SIGNING_KEY"`
+	KeyID        string `envconfig:"LICENCE_KEY_ID" default:"lic-1"`
+	GraceDays    int    `envconfig:"LICENCE_GRACE_DAYS" default:"7"`
+	RefreshHours int    `envconfig:"LICENCE_REFRESH_HOURS" default:"24"`
 }
 
 // EmailLicenseConfig paces the email licence lifecycle: a seat is billed RenewLeadDays before its

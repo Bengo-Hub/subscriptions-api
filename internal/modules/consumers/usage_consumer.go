@@ -362,7 +362,10 @@ func (c *UsageConsumer) recordUsage(ctx context.Context, tenantID uuid.UUID, met
 	// deletions) just adjust the counters below and never trigger a warning.
 	if value > 0 && c.cache != nil && c.orm != nil {
 		exceeded, atThreshold, planLimit, currentTotal := c.checkLimitAndThreshold(ctx, tenantID, metric, value)
-		if atThreshold && !exceeded {
+		// Warn once at the threshold, and once more on first passing the limit: a metric that
+		// never blocks (sales) keeps going over the cap, so the owner sees the upgrade banner
+		// instead of only an overage line on the next invoice.
+		if (atThreshold && !exceeded) || limitCrossed(currentTotal-value, currentTotal, planLimit) {
 			c.publishThresholdWarning(ctx, tenantID, metric, planLimit, currentTotal)
 		}
 		if exceeded {
@@ -447,6 +450,11 @@ func (c *UsageConsumer) decrementCounter(ctx context.Context, tenantID uuid.UUID
 	if newTotal < 0 {
 		_ = c.cache.Set(ctx, cacheKey, 0, redis.KeepTTL).Err()
 	}
+}
+
+// limitCrossed reports whether usage went from below the plan limit to at or above it.
+func limitCrossed(prev, now float64, limit int) bool {
+	return limit > 0 && now >= float64(limit) && prev < float64(limit)
 }
 
 // getThreshold returns the configured warning threshold (default 0.80 = 80%).

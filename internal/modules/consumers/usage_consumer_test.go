@@ -53,3 +53,23 @@ func TestTransactionsHaveSingleSource(t *testing.T) {
 		t.Fatal("pos.transaction.created must not be metered beside pos.sale.finalized")
 	}
 }
+
+// Passing the plan limit raises the upgrade banner once, on the event that crosses it.
+func TestLimitCrossed(t *testing.T) {
+	cases := []struct {
+		prev, now float64
+		limit     int
+		want      bool
+	}{
+		{2999, 3000, 3000, true},
+		{2990, 3010, 3000, true},
+		{3000, 3001, 3000, false},
+		{100, 101, 3000, false},
+		{0, 5, 0, false},
+	}
+	for _, c := range cases {
+		if got := limitCrossed(c.prev, c.now, c.limit); got != c.want {
+			t.Errorf("limitCrossed(%v, %v, %d) = %v, want %v", c.prev, c.now, c.limit, got, c.want)
+		}
+	}
+}

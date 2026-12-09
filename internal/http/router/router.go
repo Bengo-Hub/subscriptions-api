@@ -37,6 +37,7 @@ func New(
 	rateLimitHandler *handlers.RateLimitHandler,
 	tokenWalletHandler *handlers.TokenWalletHandler,
 	creditsHandler *handlers.CreditsHandler,
+	licenceHandler *handlers.LicenceHandler,
 	apiKey string,
 	authMiddleware *authclient.AuthMiddleware,
 	allowedOrigins []string,
@@ -94,6 +95,11 @@ func New(
 		// prospective external-API customer can estimate cost before signing up.
 		if tokenWalletHandler != nil {
 			r.Post("/tokens/estimate", tokenWalletHandler.Estimate)
+		}
+
+		// Offline licence verification key (public, embedded by edge builds).
+		if licenceHandler != nil {
+			r.Get("/licences/public-key", licenceHandler.PublicKey)
 		}
 
 		// S2S credit spend and refund (service key checked inside the handler).
@@ -287,6 +293,12 @@ func New(
 				r.Put("/credits/{service}/auto-topup", creditsHandler.SetAutoTopup)
 			}
 
+			// Offline edition: activate on a machine and refresh the signed licence.
+			if licenceHandler != nil {
+				r.Post("/licences/activate", licenceHandler.Activate)
+				r.Post("/licences/refresh", licenceHandler.Refresh)
+			}
+
 			// S2S expiring subscriptions — used by notifications-api for scheduled expiry warnings.
 			r.Get("/subscriptions/expiring", subscriptionHandler.ListExpiring)
 			// Switch plan by subscription ID — for billing UI plan change flows.
@@ -463,6 +475,10 @@ func New(
 
 				// Platform admin: add SMS, WhatsApp or AI credit units to a tenant without a payment
 				if creditsHandler != nil {
+					if licenceHandler != nil {
+						// Platform admin: licence file for a machine that is never online.
+						r.With(requirePlatformOwner).Post("/admin/tenants/{tenant_id}/licences", licenceHandler.AdminIssue)
+					}
 					r.With(requirePlatformOwner).Post("/admin/tenants/{tenant_id}/credits/{service}/grant", creditsHandler.AdminGrant)
 					// Platform admin: grant a paid purchase the reconcile job gave up on, under the payment's own key
 					r.With(requirePlatformOwner).Post("/admin/tenants/{tenant_id}/credits/purchases/{intent_id}/grant", creditsHandler.AdminGrantPurchase)

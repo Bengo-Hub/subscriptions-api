@@ -35,6 +35,7 @@ import (
 	"github.com/bengobox/subscription-service/internal/modules/billing"
 	"github.com/bengobox/subscription-service/internal/modules/consumers"
 	"github.com/bengobox/subscription-service/internal/modules/credits"
+	"github.com/bengobox/subscription-service/internal/modules/licences"
 	"github.com/bengobox/subscription-service/internal/modules/plans"
 	"github.com/bengobox/subscription-service/internal/modules/rbac"
 	"github.com/bengobox/subscription-service/internal/modules/subscriptions"
@@ -387,6 +388,16 @@ func New(ctx context.Context) (*App, error) {
 	})
 	creditsHandler := handlers.NewCreditsHandler(log, creditsSvc, cfg.Security.APIKey)
 
+	// Offline edition licences: off until LICENCE_SIGNING_KEY is set.
+	licenceSvc, err := licences.New(licences.Config{
+		SigningKey: cfg.Licence.SigningKey, KeyID: cfg.Licence.KeyID,
+		GraceDays: cfg.Licence.GraceDays, RefreshHours: cfg.Licence.RefreshHours,
+	}, subscriptionSvc, licences.NewEntStore(ormClient))
+	if err != nil {
+		return nil, fmt.Errorf("licences: %w", err)
+	}
+	licenceHandler := handlers.NewLicenceHandler(log, licenceSvc)
+
 	// Feature catalog handler (platform-wide feature/limit registry for the plan builder)
 	var featureCatalogHandler *handlers.FeatureCatalogHandler
 	if ormClient != nil {
@@ -396,7 +407,7 @@ func New(ctx context.Context) (*App, error) {
 	// Tenant backups are made from the SSO client area (auth-api collects this service's
 	// /api/v1/s2s/tenant-export); the platform pg_dumpall covers disaster recovery.
 
-	httpRouter := router.New(log, healthHandler, planHandler, subscriptionHandler, featureHandler, usageHandler, serviceChargeHandler, billingHandler, platformHandler, rbacHandler, webhookHandler, customAddonHandler, couponHandler, usageAdminHandler, couponAdminHandler, featureCatalogHandler, productActivationHandler, emailLicenseHandler, rateLimitHandler, tokenWalletHandler, creditsHandler, cfg.Security.APIKey, authMiddleware, cfg.HTTP.AllowedOrigins, tenantSyncer,
+	httpRouter := router.New(log, healthHandler, planHandler, subscriptionHandler, featureHandler, usageHandler, serviceChargeHandler, billingHandler, platformHandler, rbacHandler, webhookHandler, customAddonHandler, couponHandler, usageAdminHandler, couponAdminHandler, featureCatalogHandler, productActivationHandler, emailLicenseHandler, rateLimitHandler, tokenWalletHandler, creditsHandler, licenceHandler, cfg.Security.APIKey, authMiddleware, cfg.HTTP.AllowedOrigins, tenantSyncer,
 		tenantExportHandler(sqlDB, cfg.Security.APIKey))
 
 	httpServer := &http.Server{
