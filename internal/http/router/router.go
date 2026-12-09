@@ -431,6 +431,8 @@ func New(
 					// One-time setup fee: per-tenant switch.
 					r.Get("/{tenant_id}/setup-fee/policy", subscriptionHandler.AdminGetTenantSetupFeePolicy)
 					r.Put("/{tenant_id}/setup-fee/policy", subscriptionHandler.AdminPutTenantSetupFeePolicy)
+					r.Get("/{tenant_id}/onboarding-profile", subscriptionHandler.AdminGetOnboardingProfile)
+					r.Put("/{tenant_id}/onboarding-profile", subscriptionHandler.AdminPutOnboardingProfile)
 				})
 
 				// Platform-wide upgrade trial switch and length.

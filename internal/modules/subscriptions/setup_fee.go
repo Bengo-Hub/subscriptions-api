@@ -33,8 +33,9 @@ type SetupFeePolicy struct {
 
 // SetupFeeQuote is what a checkout will charge for the setup fee, before any billing period waiver.
 type SetupFeeQuote struct {
-	SetupFee        float64 `json:"setup_fee"`
-	HasSubscription bool    `json:"has_subscription"`
+	SetupFee        float64           `json:"setup_fee"`
+	HasSubscription bool              `json:"has_subscription"`
+	Onboarding      *OnboardingExtras `json:"onboarding_extras,omitempty"`
 }
 
 // SetupFeePolicyFor resolves the switch for tenantID.
@@ -170,8 +171,13 @@ func (s *Service) QuoteSetupFee(ctx context.Context, tenantID uuid.UUID, planCod
 	if err != nil && !ent.IsNotFound(err) {
 		return nil, fmt.Errorf("lookup subscription: %w", err)
 	}
+	extras, err := s.OnboardingExtrasFor(ctx, tenantID, sub)
+	if err != nil {
+		return nil, err
+	}
 	return &SetupFeeQuote{
 		SetupFee:        s.checkoutSetupFee(ctx, tenantID, sub, plan),
 		HasSubscription: sub != nil,
+		Onboarding:      extras,
 	}, nil
 }

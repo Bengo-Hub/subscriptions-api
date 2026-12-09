@@ -112,3 +112,33 @@ func TestAddOnShareWeightsAndPolicy(t *testing.T) {
 		t.Fatalf("min share floor: %+v", s)
 	}
 }
+
+// Anchor rule (owner, 9 December 2026): every add-on charge is a whole shilling.
+func TestAddOnShareRoundsToWholeShillings(t *testing.T) {
+	main := pricingPlan(8000, nil, "a", "b")
+	addOn := pricingPlan(1000, nil, "a", "b", "c") // 1 of 3 items new: 333.33
+	if s := computeAddOnShare(addOn, NewCoverage(main), nil, defaultPolicy); s.ChargedPrice != 333 {
+		t.Fatalf("charge must be rounded to whole shillings: %+v", s)
+	}
+}
+
+// Anchor rule: billed add-ons are priced dearest first, so the order they were bought in
+// never changes the bill.
+func TestAnchorOrderIsDearestFirstAndStable(t *testing.T) {
+	cheap, mid, dear := pricingPlan(1500, nil), pricingPlan(8000, nil), pricingPlan(15000, nil)
+	same := pricingPlan(8000, nil)
+	got := anchorOrder([]*ent.SubscriptionPlan{cheap, mid, dear, same})
+	want := []int{2, 1, 3, 0}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("anchor order = %v, want %v", got, want)
+		}
+	}
+}
+
+// The anchor rule can be switched off platform-wide; it is on by default.
+func TestAnchorPolicyDefaultsOn(t *testing.T) {
+	if !defaultAnchorPolicy().Anchor {
+		t.Fatal("anchor rule must default on")
+	}
+}

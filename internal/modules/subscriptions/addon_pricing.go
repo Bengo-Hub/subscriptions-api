@@ -40,18 +40,39 @@ import (
 // subscriptions.addon_overlap_pricing to full_price (any new item bills the full price) and
 // subscriptions.addon_min_charged_share (a floor on a share above 0).
 
+// Anchor rule (owner, 9 December 2026): a stack never costs less than its dearest plan. The
+// dearest plan is the main plan and is billed in full; billed add-ons are priced dearest first,
+// each paying only what is new against the main plan and the dearer add-ons, so the order they
+// were bought in never changes the bill. Every charge is a whole shilling.
+// subscriptions.addon_anchor_rule = off switches the ordering back to purchase order.
+
 // AddOnPricingPolicy is the platform's overlap pricing setting.
 type AddOnPricingPolicy struct {
 	Mode     string
 	MinShare float64
+	Anchor   bool
+}
+
+func defaultAnchorPolicy() AddOnPricingPolicy {
+	return AddOnPricingPolicy{Mode: AddOnPricingUniqueShare, Anchor: true}
+}
+
+// anchorOrder returns the indexes of plans dearest first; equal prices keep their order.
+func anchorOrder(plans []*ent.SubscriptionPlan) []int {
+	idx := make([]int, len(plans))
+	for i := range idx {
+		idx[i] = i
+	}
+	sort.SliceStable(idx, func(a, b int) bool { return plans[idx[a]].BasePrice > plans[idx[b]].BasePrice })
+	return idx
 }
 
 // LoadAddOnPricingPolicy reads the platform level overlap pricing rows. A missing or unreadable
 // value falls back to unique_share with no minimum.
 func LoadAddOnPricingPolicy(ctx context.Context, client *ent.Client) AddOnPricingPolicy {
-	p := AddOnPricingPolicy{Mode: AddOnPricingUniqueShare}
+	p := defaultAnchorPolicy()
 	rows, err := client.ServiceConfig.Query().
-		Where(serviceconfig.TenantIDIsNil(), serviceconfig.ConfigKeyIn(AddOnPricingModeConfigKey, AddOnMinShareConfigKey)).
+		Where(serviceconfig.TenantIDIsNil(), serviceconfig.ConfigKeyIn(AddOnPricingModeConfigKey, AddOnMinShareConfigKey, AddOnAnchorConfigKey)).
 		Order(ent.Asc(serviceconfig.FieldUpdatedAt)).
 		All(ctx)
 	if err != nil {
@@ -63,6 +84,8 @@ func LoadAddOnPricingPolicy(ctx context.Context, client *ent.Client) AddOnPricin
 			if v := strings.ToLower(strings.TrimSpace(r.ConfigValue)); v == AddOnPricingUniqueShare || v == AddOnPricingFullPrice {
 				p.Mode = v
 			}
+		case AddOnAnchorConfigKey:
+			p.Anchor = strings.ToLower(strings.TrimSpace(r.ConfigValue)) != "off"
 		case AddOnMinShareConfigKey:
 			if v, err := strconv.ParseFloat(strings.TrimSpace(r.ConfigValue), 64); err == nil && v >= 0 && v <= 1 {
 				p.MinShare = v
@@ -203,7 +226,7 @@ func computeAddOnShare(addOn *ent.SubscriptionPlan, cov Coverage, shared map[str
 		charged = policy.MinShare
 	}
 	out.ChargedShare = round4(charged)
-	out.ChargedPrice = round2(addOn.BasePrice * charged)
+	out.ChargedPrice = math.Round(addOn.BasePrice * charged)
 	return out
 }
 
@@ -322,6 +345,8 @@ func priceAddOns(ctx context.Context, client *ent.Client, main *ent.Subscription
 		cov.Add(p)
 		out = append(out, pricedAddOn{Row: r, Plan: p, Share: computeAddOnShare(p, mainOnly, shared, policy)})
 	}
+	var billedRows []*ent.ProductSubscription
+	var billedPlans []*ent.SubscriptionPlan
 	for _, r := range sorted {
 		if !IsBilledAddOn(r) {
 			continue
@@ -330,8 +355,18 @@ func priceAddOns(ctx context.Context, client *ent.Client, main *ent.Subscription
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, pricedAddOn{Row: r, Plan: p, Share: computeAddOnShare(p, cov, shared, policy)})
-		cov.Add(p)
+		billedRows, billedPlans = append(billedRows, r), append(billedPlans, p)
+	}
+	order := make([]int, len(billedPlans))
+	for i := range order {
+		order[i] = i
+	}
+	if policy.Anchor {
+		order = anchorOrder(billedPlans)
+	}
+	for _, i := range order {
+		out = append(out, pricedAddOn{Row: billedRows[i], Plan: billedPlans[i], Share: computeAddOnShare(billedPlans[i], cov, shared, policy)})
+		cov.Add(billedPlans[i])
 	}
 	return out, nil
 }

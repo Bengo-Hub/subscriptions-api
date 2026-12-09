@@ -2,6 +2,7 @@ package subscriptions
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -25,6 +26,9 @@ const (
 	// AddOnReasonSameService and AddOnReasonSuperset say why a request became a main plan change.
 	AddOnReasonSameService = "same_service"
 	AddOnReasonSuperset    = "superset"
+	// AddOnReasonAnchor: the requested plan is dearer than the main plan, so it becomes the main plan
+	// and the old main plan stays as an add-on at its unique share (anchor rule).
+	AddOnReasonAnchor = "anchor"
 	// ConflictReasonCovered is the ConflictError reason for AddOnOutcomeCovered.
 	ConflictReasonCovered = "covered"
 )
@@ -183,6 +187,10 @@ func (s *Service) PurchaseAddOn(ctx context.Context, in AddOnInput) (*AddOnPurch
 	if IsSupersetPlan(plan, mainPlan, shared) {
 		return s.addOnAsMainPlan(ctx, in, plan, AddOnReasonSuperset)
 	}
+	policy := LoadAddOnPricingPolicy(ctx, s.client)
+	if policy.Anchor && plan.BasePrice > mainPlan.BasePrice {
+		return s.anchorAsMainPlan(ctx, in, plan, mainPlan)
+	}
 	if !grantsAccess(sub.Status) {
 		return nil, conflictErr("subscription_inactive",
 			fmt.Sprintf("Your subscription is %s. Renew it before adding %s.", strings.ToLower(string(sub.Status)), plan.Name))
@@ -216,9 +224,12 @@ func (s *Service) PurchaseAddOn(ctx context.Context, in AddOnInput) (*AddOnPurch
 		if err != nil {
 			return nil, err
 		}
+		// Anchor rule: an add-on pays for what is new against the main plan and the dearer add-ons.
+		if policy.Anchor && IsBilledAddOn(r) && p.BasePrice < plan.BasePrice {
+			continue
+		}
 		cov.Add(p)
 	}
-	policy := LoadAddOnPricingPolicy(ctx, s.client)
 	share := computeAddOnShare(plan, cov, shared, policy)
 	now := time.Now().UTC()
 
@@ -322,6 +333,28 @@ func (s *Service) addOnAsMainPlan(ctx context.Context, in AddOnInput, plan *ent.
 		return nil, err
 	}
 	return &AddOnPurchaseResult{Outcome: AddOnOutcomeMainPlan, BecameMainPlan: true, Reason: reason, Subscription: res}, nil
+}
+
+// anchorAsMainPlan applies the anchor rule: the dearer plan becomes the main plan (a plan change
+// with proration) and the old main plan is added back as an add-on paying only its unique share.
+// When the new main plan already covers the old one, nothing is added back.
+func (s *Service) anchorAsMainPlan(ctx context.Context, in AddOnInput, plan, oldMain *ent.SubscriptionPlan) (*AddOnPurchaseResult, error) {
+	res, err := s.addOnAsMainPlan(ctx, in, plan, AddOnReasonAnchor)
+	if err != nil {
+		return nil, err
+	}
+	back, err := s.PurchaseAddOn(ctx, AddOnInput{TenantID: in.TenantID, PlanCode: oldMain.PlanCode, RequestedBy: in.RequestedBy,
+		ByPlatform: true, TermsVersion: in.TermsVersion, TermsAccepted: in.TermsAccepted, TermsAcceptedBy: in.TermsAcceptedBy})
+	var conflict *ConflictError
+	if err != nil && !(errors.As(err, &conflict) && conflict.Reason == ConflictReasonCovered) {
+		return nil, fmt.Errorf("keep %s as an add-on: %w", oldMain.PlanCode, err)
+	}
+	if back != nil && back.Subscription != nil {
+		res.Subscription = back.Subscription
+	} else if full, ferr := s.GetSubscriptionResult(ctx, in.TenantID); ferr == nil {
+		res.Subscription = full
+	}
+	return res, nil
 }
 
 // resumeAddOn clears a pending removal when the tenant asks for the same add-on again.

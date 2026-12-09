@@ -159,6 +159,18 @@ func (s *InvoiceService) buildLines(ctx context.Context, sub *ent.TenantSubscrip
 		taxable += sub.SetupFeeAmount
 	}
 
+	// One-time onboarding extras (C23/C31): further sites and first training, billed once and
+	// never waived by the long-period setup fee waiver.
+	if ex := s.svc.OnboardingExtrasDue(ctx, sub); ex != nil {
+		lines = append(lines, map[string]any{
+			"description": fmt.Sprintf("One-time onboarding: %d sites and training", ex.Profile.Sites),
+			"quantity":    1,
+			"unit_price":  ex.Total,
+			"tax_rate":    s.vatRate,
+		})
+		taxable += ex.Total
+	}
+
 	// Pending overage charges
 	overages, err := s.overage.ListPendingByTenant(ctx, sub.TenantID)
 	if err != nil {
@@ -351,6 +363,11 @@ func (s *InvoiceService) GenerateAndSend(ctx context.Context, sub *ent.TenantSub
 			s.log.Warn("invoice: failed to mark setup fee charged", zap.String("subscription_id", sub.ID.String()), zap.Error(err))
 		} else {
 			sub.SetupFeeChargedAt = &chargedAt
+		}
+	}
+	if ex := s.svc.OnboardingExtrasDue(ctx, sub); ex != nil {
+		if err := s.svc.MarkOnboardingExtrasCharged(ctx, sub, ex.Total, now); err != nil {
+			s.log.Warn("invoice: failed to mark onboarding extras charged", zap.String("subscription_id", sub.ID.String()), zap.Error(err))
 		}
 	}
 

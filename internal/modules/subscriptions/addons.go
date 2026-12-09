@@ -71,6 +71,8 @@ const (
 	AddOnPricingModeConfigKey = "subscriptions.addon_overlap_pricing"
 	// AddOnMinShareConfigKey is the lowest share (0 to 1) charged for an add-on that adds anything.
 	AddOnMinShareConfigKey  = "subscriptions.addon_min_charged_share"
+	// AddOnAnchorConfigKey switches the anchor rule (dearest plan in full, add-ons dearest first) off with "off".
+	AddOnAnchorConfigKey = "subscriptions.addon_anchor_rule"
 	AddOnPricingUniqueShare = "unique_share"
 	AddOnPricingFullPrice   = "full_price"
 	// PlanMetaFeatureWeights on an add-on plan maps feature codes and limit keys to value weights,

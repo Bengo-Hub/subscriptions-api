@@ -384,6 +384,61 @@ func (h *SubscriptionHandler) AdminPutTenantSetupFeePolicy(w http.ResponseWriter
 	h.respondWithJSON(w, http.StatusOK, p)
 }
 
+// AdminGetOnboardingProfile godoc
+// @Summary Tenant onboarding profile and priced extras (admin)
+// @Tags Platform
+// @Produce json
+// @Security BearerAuth
+// @Param tenant_id path string true "Tenant UUID"
+// @Success 200 {object} subscriptions.OnboardingExtras
+// @Router /admin/tenants/{tenant_id}/onboarding-profile [get]
+func (h *SubscriptionHandler) AdminGetOnboardingProfile(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := pathTenantID(r)
+	if !ok {
+		h.respondWithError(w, http.StatusBadRequest, "invalid tenant_id")
+		return
+	}
+	e, err := h.service.OnboardingExtrasFor(r.Context(), tenantID, nil)
+	if err != nil {
+		h.respondWithError(w, http.StatusInternalServerError, "failed to read onboarding profile")
+		return
+	}
+	h.respondWithJSON(w, http.StatusOK, map[string]any{"extras": e})
+}
+
+// AdminPutOnboardingProfile godoc
+// @Summary Set a tenant's onboarding profile (admin)
+// @Description sites, training (onsite or online), towns and online_sessions price the one-time
+// @Description onboarding extras billed once on the next invoice. A null body removes the profile.
+// @Tags Platform
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param tenant_id path string true "Tenant UUID"
+// @Param body body subscriptions.OnboardingProfile true "Profile"
+// @Success 200 {object} subscriptions.OnboardingExtras
+// @Failure 400 {object} map[string]string
+// @Router /admin/tenants/{tenant_id}/onboarding-profile [put]
+func (h *SubscriptionHandler) AdminPutOnboardingProfile(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := pathTenantID(r)
+	if !ok {
+		h.respondWithError(w, http.StatusBadRequest, "invalid tenant_id")
+		return
+	}
+	var body *subscriptions.OnboardingProfile
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		h.respondWithError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	e, err := h.service.SetOnboardingProfile(r.Context(), tenantID, body)
+	if err != nil {
+		h.respondWithError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	h.log.Info("tenant onboarding profile changed", zap.String("tenant_id", tenantID.String()), zap.String("by", actingUserID(r)))
+	h.respondWithJSON(w, http.StatusOK, map[string]any{"extras": e})
+}
+
 // AdminStartUpgradeTrial godoc
 // @Summary Grant an upgrade trial (admin)
 // @Description Starts a trial of plan_code for the tenant, regardless of the policy switch or an

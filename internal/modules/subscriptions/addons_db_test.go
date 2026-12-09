@@ -362,3 +362,40 @@ func TestAddOnsFollowMainExpiry(t *testing.T) {
 		t.Fatalf("add-on did not come back with the renewal: %s", r.Status)
 	}
 }
+
+// Anchor rule (owner, 9 December 2026): a plan dearer than the main plan that is not a superset
+// becomes the main plan, and the old main plan stays as an add-on paying only its unique share.
+func TestAddOnDearerPlanBecomesMainAndOldMainStaysAsAddOn(t *testing.T) {
+	f := newAddOnFixture(t, tenantsubscription.StatusACTIVE)
+	ctx := context.Background()
+	p, err := f.client.SubscriptionPlan.Create().
+		SetPlanCode("ERP_GROWTH_X").SetName("ERP Growth X").SetDescription("x").SetBillingCycle("MONTHLY").
+		SetBasePrice(20000).SetCurrency("KES").SetTierOrder(2).SetIsPublic(true).SetServiceTag("erp").
+		SetMetadata(map[string]any{"product": "erp"}).SetTierLimitsJSON(map[string]any{"max_users": 30}).Save(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fc := range []string{"hr_management", "payment_collection"} {
+		if _, err := f.client.PlanFeature.Create().SetPlanID(p.ID).SetFeatureCode(fc).SetIsIncluded(true).Save(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := f.buy(t, "ERP_GROWTH_X")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Outcome != AddOnOutcomeMainPlan || res.Reason != AddOnReasonAnchor || res.Subscription.PlanCode != "ERP_GROWTH_X" {
+		t.Fatalf("the dearer plan must become the main plan: %+v", res)
+	}
+	var kept *AddOnInfo
+	for i := range res.Subscription.AddOns {
+		if res.Subscription.AddOns[i].PlanCode == "TREASURY_GROWTH" {
+			kept = &res.Subscription.AddOns[i]
+		}
+	}
+	// Treasury Growth: escrow, payment_collection (covered), contact_management, max_users 10
+	// (covered by 30), max_contacts 200: 3 of 5 items new, 8000 x 0.6 = 4800 a month.
+	if kept == nil || !kept.Billed || kept.Price != 4800 {
+		t.Fatalf("old main must stay as an add-on at its unique share: %+v", res.Subscription.AddOns)
+	}
+}
