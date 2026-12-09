@@ -450,7 +450,7 @@ const useCaseTierCount = 4
 // Gold is 6,500 in both families (Duka was 8,500); Lite onboarding is 2,500 (waived on 3+ months,
 // liteSetupFeeWaiverMonths), Basic/Pro/Gold keep 5,000/10,000/20,000 (waived on 6+ months); a
 // one-time licence includes onboarding and its yearly maintenance from year 2 is 20% of the
-// licence price.
+// licence price for Lite, Basic and Pro; Gold maintenance is 30,000 on a 250,000 licence.
 var useCaseFamilies = []useCaseFamily{
 	{
 		key: "hosp", code: "HOSP", label: "Hospitality", useCase: "hospitality",
@@ -458,7 +458,7 @@ var useCaseFamilies = []useCaseFamily{
 		monthly:   [useCaseTierCount]float64{1500, 2500, 4000, 6500},
 		setupFees: [useCaseTierCount]float64{2500, 5000, 10000, 20000},
 		oneTime:   [useCaseTierCount]float64{27000, 45000, 90000, 250000},
-		support:   [useCaseTierCount]float64{5400, 9000, 18000, 50000},
+		support:   [useCaseTierCount]float64{5400, 9000, 18000, 30000},
 	},
 	{
 		key: "duka", code: "DUKA", label: "Retail (Duka)", useCase: "retail",
@@ -466,7 +466,7 @@ var useCaseFamilies = []useCaseFamily{
 		monthly:   [useCaseTierCount]float64{1500, 2500, 4000, 6500},
 		setupFees: [useCaseTierCount]float64{2500, 5000, 10000, 20000},
 		oneTime:   [useCaseTierCount]float64{27000, 45000, 90000, 250000},
-		support:   [useCaseTierCount]float64{5400, 9000, 18000, 50000},
+		support:   [useCaseTierCount]float64{5400, 9000, 18000, 30000},
 	},
 }
 

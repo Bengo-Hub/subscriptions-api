@@ -69,7 +69,7 @@ func seedUseCasePowerSuiteOneTimePlans(ctx context.Context, tx *ent.Tx) error {
 }
 
 // seedUseCasePowerSuiteSupportPlans seeds the per-family ANNUAL support plans
-// (SUPPORT_{HOSP|DUKA}_{LITE|BASIC|PRO|GOLD}, 20% of the licence a year from year two) that
+// (SUPPORT_{HOSP|DUKA}_{LITE|BASIC|PRO|GOLD}, 20% of the licence a year from year two for Lite/Basic/Pro, 30,000 for Gold) that
 // accompany the perpetual licenses:
 // updates, cloud sync and support billed yearly via the existing invoicing job.
 //

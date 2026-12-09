@@ -104,10 +104,13 @@ func TestPowerSuitePricing(t *testing.T) {
 		if fam.setupFees != [useCaseTierCount]float64{2500, 5000, 10000, 20000} {
 			t.Errorf("%s onboarding = %v", fam.key, fam.setupFees)
 		}
-		for i, lic := range fam.oneTime {
-			if got, want := fam.support[i], lic*0.2; got != want {
-				t.Errorf("%s tier %d maintenance = %v, want 20%% of %v", fam.key, i, got, lic)
-			}
+		// Maintenance is 20% of the licence for Lite, Basic and Pro; Gold is 30,000 on a
+		// 250,000 licence (owner, 2026-12-09).
+		if fam.oneTime != [useCaseTierCount]float64{27000, 45000, 90000, 250000} {
+			t.Errorf("%s one-time = %v", fam.key, fam.oneTime)
+		}
+		if fam.support != [useCaseTierCount]float64{5400, 9000, 18000, 30000} {
+			t.Errorf("%s maintenance = %v", fam.key, fam.support)
 		}
 		if fam.oneTime[liteTier] != 27000 {
 			t.Errorf("%s Lite licence = %v, want 27000", fam.key, fam.oneTime[liteTier])
