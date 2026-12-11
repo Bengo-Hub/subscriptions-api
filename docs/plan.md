@@ -317,3 +317,14 @@ See `docs/sprints/` folder for detailed sprint plans:
 - [Entity Relationship Diagram](docs/erd.md)
 - [Sprint Plans](docs/sprints/)
 - [API Documentation](docs/api/openapi.yaml)
+
+## Pricing and catalogue backlog (December 2026)
+
+Source: [cash control and commerce backlog](https://github.com/Bengo-Hub/codevertex-private-docs/blob/main/shared-docs-internal/backlog/2026-12-cash-control-commerce-backlog.md) (private), raised from a client proposal in December 2026. Item numbers (C1, C2 ...) match that doc.
+
+- [x] C22: Gold one-time licence and support figures (f579019).
+- [x] C23, C31: Onboarding profile and extras line scaled by sites, training and travel (c0dabdd).
+- [x] C30: Add-on anchor rule, whole-shilling rounding (c0dabdd).
+- [x] C33: PowerSuite Enterprise tier, Gold capped at 10 branches without ERP, ERP Starter includes Gold, employee overage price on every ERP tier (698bdaf, cebc839).
+- [ ] C35: Bill employees above `max_employees` at `overage_employee_price_per_month` from the count ERP publishes; never block payroll.
+- [ ] Add feature codes for the new cash control, approvals, off-system receipts, interchangeable items and statement image import features as they ship (C1 to C13, C32, C36 to C38).
