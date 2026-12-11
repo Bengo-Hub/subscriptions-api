@@ -120,6 +120,7 @@ func New(
 		if usageHandler != nil {
 			r.Post("/s2s/usage/report", usageHandler.S2SReport)
 			r.Get("/s2s/usage/summary", usageHandler.S2SSummary)
+			r.Post("/s2s/usage/seats", usageHandler.S2SReportSeats)
 		}
 
 		// mail-ui's hard delete syncs the licence here with INTERNAL_SERVICE_KEY. It sits outside

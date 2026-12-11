@@ -171,6 +171,18 @@ func (s *InvoiceService) buildLines(ctx context.Context, sub *ent.TenantSubscrip
 		taxable += ex.Total
 	}
 
+	// Seats above the plan limit (C35): the peak count since the last charge, never blocked.
+	seatOverages := s.svc.SeatOveragesDue(ctx, sub)
+	for _, so := range seatOverages {
+		lines = append(lines, map[string]any{
+			"description": fmt.Sprintf("Extra %s: %d above the %d included (peak %d)", so.Metric.Label, so.Extra, so.Included, so.Peak),
+			"quantity":    so.Extra,
+			"unit_price":  so.UnitPrice,
+			"tax_rate":    s.vatRate,
+		})
+		taxable += so.Total
+	}
+
 	// Pending overage charges
 	overages, err := s.overage.ListPendingByTenant(ctx, sub.TenantID)
 	if err != nil {
@@ -368,6 +380,11 @@ func (s *InvoiceService) GenerateAndSend(ctx context.Context, sub *ent.TenantSub
 	if ex := s.svc.OnboardingExtrasDue(ctx, sub); ex != nil {
 		if err := s.svc.MarkOnboardingExtrasCharged(ctx, sub, ex.Total, now); err != nil {
 			s.log.Warn("invoice: failed to mark onboarding extras charged", zap.String("subscription_id", sub.ID.String()), zap.Error(err))
+		}
+	}
+	if len(s.svc.SeatOveragesDue(ctx, sub)) > 0 {
+		if err := s.svc.MarkSeatOveragesCharged(ctx, sub, now); err != nil {
+			s.log.Warn("invoice: failed to mark seat overages charged", zap.String("subscription_id", sub.ID.String()), zap.Error(err))
 		}
 	}
 

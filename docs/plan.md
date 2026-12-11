@@ -326,5 +326,6 @@ Source: [cash control and commerce backlog](https://github.com/Bengo-Hub/codever
 - [x] C23, C31: Onboarding profile and extras line scaled by sites, training and travel (c0dabdd).
 - [x] C30: Add-on anchor rule, whole-shilling rounding (c0dabdd).
 - [x] C33: PowerSuite Enterprise tier, Gold capped at 10 branches without ERP, ERP Starter includes Gold, employee overage price on every ERP tier (698bdaf, cebc839).
-- [ ] C35: Bill employees above `max_employees` at `overage_employee_price_per_month` from the count ERP publishes; never block payroll.
+- [x] C35 (subscriptions side): `POST /api/v1/s2s/usage/seats` (service key) stores the owning service's seat count in subscription metadata `seat_counts`, keeping the peak since the last invoice. The invoice bills seats above `max_employees` at `overage_employee_price_per_month` and then resets the peak. Never refuses.
+- [ ] C35 (erp-api side): report the active employee count on hire and exit, plus a daily bounded reconcile.
 - [ ] Add feature codes for the new cash control, approvals, off-system receipts, interchangeable items and statement image import features as they ship (C1 to C13, C32, C36 to C38).

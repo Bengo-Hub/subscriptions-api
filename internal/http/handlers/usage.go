@@ -28,6 +28,8 @@ type UsageHandler struct {
 	overage *billing.OverageService
 	// serviceKey is the internal service key S2SReport accepts (WithServiceKey).
 	serviceKey string
+	// seats records seat counts for seat overage (WithSeats); nil answers 503.
+	seats *subscriptions.Service
 }
 
 // NewUsageHandler creates a new UsageHandler.

@@ -289,7 +289,7 @@ func New(ctx context.Context) (*App, error) {
 	subscriptionHandler := handlers.NewSubscriptionHandler(log, ormClient, dbPool, subscriptionSvc, featureHandler, overageSvc)
 
 	// Usage tracking handler (raw SQL — requires UsageEvent Ent schema codegen to create table)
-	usageHandler := handlers.NewUsageHandler(log, dbPool, ormClient, redisClient, overageSvc).WithServiceKey(cfg.Security.APIKey)
+	usageHandler := handlers.NewUsageHandler(log, dbPool, ormClient, redisClient, overageSvc).WithServiceKey(cfg.Security.APIKey).WithSeats(subscriptionSvc)
 
 	// Service charge plan handler
 	serviceChargeHandler := handlers.NewServiceChargeHandler(log, ormClient)
