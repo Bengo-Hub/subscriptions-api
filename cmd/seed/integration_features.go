@@ -34,6 +34,11 @@ var serviceIntegrationFeatures = map[string][]string{
 // paystackFeature is what treasury checks before taking a Paystack payment.
 const paystackFeature = "paystack_integration"
 
+// sasapayCompanion maps a plan feature to one every plan holding it also gets: SasaPay on a
+// tenant's own merchant account comes with M-Pesa integration (decision 2026-12-12), so the two
+// never drift apart as plans change.
+var sasapayCompanion = map[string]string{"mpesa_integration": "sasapay_integration"}
+
 // isPowerSuiteTier1 matches a PowerSuite entry plan (Basic, or Lite below it), monthly or
 // one-time. Neither gets Paystack (decision 2026-11-05; Lite added 2026-12-09).
 func isPowerSuiteTier1(planCode string) bool {
@@ -68,9 +73,6 @@ func injectIntegrationFeatures(ctx context.Context, tx *ent.Tx) error {
 	injected := 0
 	for _, p := range plans {
 		extras := planIntegrationFeatures(p.PlanCode, p.ServiceTag)
-		if len(extras) == 0 {
-			continue
-		}
 
 		existing, err := tx.PlanFeature.Query().
 			Where(planfeature.PlanIDEQ(p.ID)).
@@ -81,6 +83,11 @@ func injectIntegrationFeatures(ctx context.Context, tx *ent.Tx) error {
 		have := make(map[string]bool, len(existing))
 		for _, ef := range existing {
 			have[ef.FeatureCode] = true
+		}
+		for _, ef := range existing {
+			if companion, ok := sasapayCompanion[ef.FeatureCode]; ok && ef.IsIncluded {
+				extras = append(extras, companion)
+			}
 		}
 
 		for _, code := range extras {
