@@ -1,9 +1,11 @@
 package billing
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"strings"
 )
 
@@ -52,6 +54,49 @@ type whatsAppCategoryConfig struct {
 }
 
 var whatsAppConfig = mustLoadWhatsAppCategories(whatsAppCategoriesJSON)
+
+// whatsAppPrices holds each category's unit price as an exact fraction, read from the JSON text
+// itself (never through float64), so moving value between categories is exact
+// (whatsapp_rebalance.go).
+var whatsAppPrices = mustLoadWhatsAppPrices(whatsAppCategoriesJSON)
+
+func mustLoadWhatsAppPrices(raw []byte) map[string]*big.Rat {
+	var cfg struct {
+		Categories []struct {
+			Code         string      `json:"code"`
+			UnitPriceKES json.Number `json:"unit_price_kes"`
+		} `json:"categories"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&cfg); err != nil {
+		panic(fmt.Sprintf("whatsapp_categories.json: %v", err))
+	}
+	out := make(map[string]*big.Rat, len(cfg.Categories))
+	for _, c := range cfg.Categories {
+		r, ok := new(big.Rat).SetString(c.UnitPriceKES.String())
+		if !ok || r.Sign() <= 0 {
+			panic(fmt.Sprintf("whatsapp_categories.json: %s has no valid unit_price_kes", c.Code))
+		}
+		out[c.Code] = r
+	}
+	return out
+}
+
+// whatsAppPrice returns a copy of the category's exact unit price in KES.
+func whatsAppPrice(code string) (*big.Rat, bool) {
+	p, ok := whatsAppPrices[code]
+	if !ok {
+		return nil, false
+	}
+	return new(big.Rat).Set(p), true
+}
+
+// IsWhatsAppCategory reports whether code is one of the configured WhatsApp category wallets.
+func IsWhatsAppCategory(code string) bool {
+	_, ok := whatsAppPrices[code]
+	return ok
+}
 
 func mustLoadWhatsAppCategories(raw []byte) whatsAppCategoryConfig {
 	var cfg whatsAppCategoryConfig

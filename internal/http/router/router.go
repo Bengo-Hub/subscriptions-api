@@ -493,6 +493,8 @@ func New(
 						r.Get("/overview", creditsHandler.AdminOverview)
 						r.Get("/settings", creditsHandler.AdminGetSettings)
 						r.Put("/settings", creditsHandler.AdminPutSettings)
+						// One-off WhatsApp spread between categories; dry run unless apply is true.
+						r.Post("/whatsapp/spread", creditsHandler.AdminWhatsAppSpread)
 					})
 				}
 

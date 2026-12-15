@@ -37,6 +37,9 @@ func (ApiTokenTransaction) Fields() []ent.Field {
 				"refund",     // reversal of a deduction (e.g. a failed downstream write)
 				"adjustment", // platform admin manual correction
 				"overage",    // unit consumed beyond quota and balance, billed in KES on the next invoice (balance unchanged)
+				// value moved between WhatsApp category wallets at the price ratio (billing/whatsapp_rebalance.go)
+				"rebalance_out",
+				"rebalance_in",
 			),
 		field.Int64("tokens").
 			Comment("Positive = added to balance; negative = deducted"),

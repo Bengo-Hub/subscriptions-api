@@ -64,6 +64,10 @@ type ConsumeRequest struct {
 	// larger than the balance takes the balance to 0 and records the rest as owed instead of being
 	// refused. Only finished work sets it (a cost floor top-up); a quote or a start never does.
 	AllowOwed bool
+	// AutoConvert lets a WhatsApp category spend that its own wallet (and a live allowance) cannot
+	// cover take the shortfall from the fullest other category at the price ratio, in this
+	// transaction (whatsapp_rebalance.go). The credits layer sets it from the platform setting.
+	AutoConvert bool
 }
 
 // ConsumeResult reports how a spend was funded.
@@ -79,6 +83,9 @@ type ConsumeResult struct {
 	BundleBalance int64 `json:"bundle_balance"`
 	QuotaBalance  int64 `json:"quota_balance"`
 	Replayed      bool  `json:"replayed,omitempty"`
+	// Converted lists the moves from other WhatsApp categories that paid for this spend
+	// (AutoConvert).
+	Converted []WhatsAppMove `json:"converted,omitempty"`
 }
 
 type walletRow struct {
@@ -94,23 +101,47 @@ func legKey(key, leg string) string { return key + "|" + leg }
 
 // lockWallets creates any missing wallet rows for the tags and returns them locked, keyed by tag.
 func (s *TokenWalletService) lockWallets(ctx context.Context, tx *sql.Tx, tenantID uuid.UUID, tags []string) (map[string]*walletRow, error) {
-	sorted := append([]string(nil), tags...)
+	return s.lockWalletsOpt(ctx, tx, tenantID, tags, nil)
+}
+
+// lockWalletsOpt locks the required wallets (creating missing ones) and the optional wallets that
+// already exist, all in one pass in service_tag order so the lock order stays global. A missing
+// optional wallet is left out of the result and is not created.
+func (s *TokenWalletService) lockWalletsOpt(ctx context.Context, tx *sql.Tx, tenantID uuid.UUID, required, optional []string) (map[string]*walletRow, error) {
+	need := make(map[string]bool, len(required)+len(optional))
+	for _, t := range optional {
+		if t != "" {
+			need[t] = false
+		}
+	}
+	for _, t := range required {
+		if t != "" {
+			need[t] = true
+		}
+	}
+	sorted := make([]string, 0, len(need))
+	for t := range need {
+		sorted = append(sorted, t)
+	}
 	sort.Strings(sorted)
 	out := make(map[string]*walletRow, len(sorted))
 	for _, tag := range sorted {
-		if tag == "" {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO api_token_wallets (id, tenant_id, service_tag, balance, lifetime_granted, low_balance_threshold, created_at, updated_at)
-			VALUES ($1, $2, $3, 0, 0, 50, now(), now())
-			ON CONFLICT (tenant_id, service_tag) DO NOTHING`, uuid.New(), tenantID, tag); err != nil {
-			return nil, fmt.Errorf("ensure wallet %s: %w", tag, err)
+		if need[tag] {
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO api_token_wallets (id, tenant_id, service_tag, balance, lifetime_granted, low_balance_threshold, created_at, updated_at)
+				VALUES ($1, $2, $3, 0, 0, 50, now(), now())
+				ON CONFLICT (tenant_id, service_tag) DO NOTHING`, uuid.New(), tenantID, tag); err != nil {
+				return nil, fmt.Errorf("ensure wallet %s: %w", tag, err)
+			}
 		}
 		w := &walletRow{tag: tag}
-		if err := tx.QueryRowContext(ctx, `
+		err := tx.QueryRowContext(ctx, `
 			SELECT id, balance, low_balance_threshold, lifetime_granted FROM api_token_wallets
-			WHERE tenant_id = $1 AND service_tag = $2 FOR UPDATE`, tenantID, tag).Scan(&w.id, &w.balance, &w.lowThreshold, &w.lifetime); err != nil {
+			WHERE tenant_id = $1 AND service_tag = $2 FOR UPDATE`, tenantID, tag).Scan(&w.id, &w.balance, &w.lowThreshold, &w.lifetime)
+		if errors.Is(err, sql.ErrNoRows) && !need[tag] {
+			continue
+		}
+		if err != nil {
 			return nil, fmt.Errorf("lock wallet %s: %w", tag, err)
 		}
 		out[tag] = w
@@ -222,7 +253,18 @@ func (s *TokenWalletService) Consume(ctx context.Context, req ConsumeRequest) (C
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	wallets, err := s.lockWallets(ctx, tx, req.TenantID, []string{spec.BundleTag, spec.QuotaTag})
+	// Auto-convert locks the other WhatsApp category wallets too (only those that exist), in the
+	// same sorted pass, so the lock order stays global and two sends cannot deadlock.
+	autoConvert := req.AutoConvert && spec.Group == GroupWhatsApp && IsWhatsAppCategory(spec.BundleTag)
+	var sources []string
+	if autoConvert {
+		for _, c := range whatsAppConfig.Categories {
+			if c.Code != spec.BundleTag {
+				sources = append(sources, c.Code)
+			}
+		}
+	}
+	wallets, err := s.lockWalletsOpt(ctx, tx, req.TenantID, []string{spec.BundleTag, spec.QuotaTag}, sources)
 	if err != nil {
 		return ConsumeResult{}, err
 	}
@@ -246,6 +288,37 @@ func (s *TokenWalletService) Consume(ctx context.Context, req ConsumeRequest) (C
 		quotaBal = quota.balance
 	}
 	fromQuota, fromBundle, overage := splitSpend(req.Units, quota != nil, quotaBal, bundle.balance, req.UnlimitedQuota, req.BoughtFirst)
+
+	// Auto-convert: a short WhatsApp category takes the smallest exact amount from the fullest
+	// other category before any overage or refusal. When the others together cannot cover the
+	// shortfall nothing moves and the spend goes on as before (refused, or overage on a live tier).
+	var converted []WhatsAppMove
+	if overage > 0 && autoConvert {
+		bal := make(map[string]int64, len(wallets))
+		for tag, w := range wallets {
+			if IsWhatsAppCategory(tag) {
+				bal[tag] = w.balance
+			}
+		}
+		moves, ok, err := planAutoConvert(spec.BundleTag, overage, bal)
+		if err != nil {
+			return ConsumeResult{}, err
+		}
+		if ok {
+			for _, mv := range moves {
+				keyBase := ""
+				if req.Key != "" {
+					keyBase = req.Key + "|convert|" + mv.From
+				}
+				if err := applyWhatsAppMove(ctx, tx, req.TenantID, wallets[mv.From], bundle, mv, keyBase,
+					RebalanceReasonAutoConvert, map[string]any{"for_units": req.Units}); err != nil {
+					return ConsumeResult{}, err
+				}
+			}
+			converted = moves
+			fromQuota, fromBundle, overage = splitSpend(req.Units, quota != nil, quotaBal, bundle.balance, req.UnlimitedQuota, req.BoughtFirst)
+		}
+	}
 
 	// The short balance rule: what the balance does not cover is owed, never refused.
 	var owed int64
@@ -349,7 +422,7 @@ func (s *TokenWalletService) Consume(ctx context.Context, req ConsumeRequest) (C
 	}
 	return ConsumeResult{
 		Allowed: true, FromQuota: fromQuota, FromBundle: fromBundle, Overage: overage, OverageKES: overageKES,
-		Owed: owed, BundleBalance: bundle.balance, QuotaBalance: balanceOf(quota),
+		Owed: owed, BundleBalance: bundle.balance, QuotaBalance: balanceOf(quota), Converted: converted,
 	}, nil
 }
 

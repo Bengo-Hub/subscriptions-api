@@ -44,6 +44,34 @@ amount on each side.
 The WhatsApp monthly tiers (Tier 1, Tier 2, Pro) are retired. They are no longer sold, renewed or invoiced. A tenant
 whose tier was paid keeps its allowance, shared by every category, until the paid period ends, then uses credits only.
 
+### Moving value between WhatsApp categories (2026-12-15)
+
+Tenants kept buying one kind while sends in the other kinds were refused (Urban Loft held 485 credits in one kind and
+none in the rest). Value now moves between the four wallets at the price ratio of `whatsapp_categories.json`, exactly:
+b credits of the source are worth a credits of the destination (the ratio in lowest terms, today 1 promotion credit = 4
+credits of any other kind), only whole blocks move, and what does not make a whole credit stays in the source. Prices
+are read from the JSON text as exact fractions, never as floats, and the total KES value is checked unchanged before
+commit. Each move writes a `rebalance_out` row on the source and a `rebalance_in` row on the destination (ref type
+`whatsapp_rebalance`, metadata `reason`, `from`, `to`, `from_units`, `to_units`, `value_kes`), described "Moved N
+credits from X (KES V)". Neither counts as use, a purchase or a grant in any report. Code:
+`billing/whatsapp_rebalance.go` and `billing/whatsapp_spread.go`.
+
+* **Auto-convert at send.** When a send's own kind (and a live allowance) cannot cover it, `Consume` moves the
+  smallest exact amount from the fullest other kind (by KES value; the next one only when the fullest is not enough)
+  in the same transaction, then spends. If all of them together cannot cover it, nothing moves and the send is
+  refused as before. The S2S check answers the same way. The rows are keyed `<send key>|convert|<source>|out` and
+  `|in`, so a retried send converts once. A refund later returns the units to the send's own kind. It is on by
+  default and switched by `credits.whatsapp_auto_convert` in `service_configs` ("true" or "false"; the platform row
+  applies to everyone, a tenant row overrides it), editable as `whatsapp_auto_convert` on
+  `PUT /api/v1/admin/credits/settings`. Plan feature `whatsapp_credit_auto_convert` is on every plan.
+* **Spread (one-off, platform owner).** `POST /api/v1/admin/credits/whatsapp/spread` splits each tenant's total
+  WhatsApp value again: floors first (20 replies, 20 sign-in codes, promotions keep the larger of 50 and the busiest
+  day of promotions in the window), the rest by each kind's share of the last 90 days of use in KES; a tenant with no
+  use keeps the rest where it is. The body is optional: `tenant_id`, `apply` (default false, a dry run that writes
+  nothing and returns the plan), `key` (default `whatsapp-spread-2026-12`, one rebalance per tenant under
+  `<key>:<tenant id>`, so a repeat moves nothing twice), `days`, `service_floor`, `authentication_floor`,
+  `marketing_floor`. With apply the plan is worked out again on the locked balances.
+
 The price list is public at `GET /api/v1/credits/catalog`. The registry is `internal/modules/billing/credit_services.go`.
 Adding a credit product means adding one entry there.
 
@@ -84,7 +112,8 @@ retried send applies once. The code is `internal/modules/billing/credit_ledger.g
 `internal/modules/credits`.
 
 Ledger actions: `topup` (paid bundle), `grant`, `deduction`, `overage` (a unit sent beyond quota and bundle, the
-balance does not move), `refund`, `adjustment` (quota resets, admin grants, migration).
+balance does not move), `refund`, `adjustment` (quota resets, admin grants, migration), `rebalance_out` and
+`rebalance_in` (value moved between WhatsApp categories, see above).
 
 ### Owed AI credits (decision 267, 2026-12-06)
 
@@ -158,8 +187,9 @@ is not part of the bundle revenue figure.
 `GET /api/v1/admin/credits/settings` and `PUT` with `{"overage_cap_kes": 500}` manage the one platform setting that
 the engine reads, `messaging.overage_cap_kes`. Zero means no cap, the upper bound is 1,000,000 and two decimal places are
 allowed. The write stores the value in `service_configs`, clears the cache on the replica that served it and the other
-replicas see it within a minute. There is no other messaging setting to edit: the low balance threshold on a wallet is
-a fixed per-wallet value that no messaging rule reads.
+replicas see it within a minute. The same call also takes `low_balance_ratio`, `low_balance_units`, `channels` and
+`whatsapp_auto_convert` (see "Moving value between WhatsApp categories"). The low balance threshold column on a wallet
+is a fixed per-wallet value that no messaging rule reads.
 
 Reasons a spend is refused: `no_subscription`, `service_not_activated`, `insufficient_credits`, `overage_cap`.
 

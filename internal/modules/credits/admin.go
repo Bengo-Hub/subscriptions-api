@@ -432,6 +432,8 @@ type AdminSettings struct {
 	LowBalance AlertLine `json:"low_balance"`
 	// Channels are the platform switches of each credit channel (availability.go).
 	Channels []ChannelSetting `json:"channels"`
+	// WhatsAppAutoConvert is the platform switch of WhatsApp auto-convert (whatsapp_autoconvert.go).
+	WhatsAppAutoConvert bool `json:"whatsapp_auto_convert"`
 }
 
 // ValidateOverageCap accepts zero (no cap) up to MaxOverageCapKES and rejects NaN, infinity,
@@ -461,6 +463,7 @@ func (s *Service) Settings(ctx context.Context) (AdminSettings, error) {
 	}
 	out.LowBalance = line
 	out.Channels = s.PlatformChannels(ctx)
+	out.WhatsAppAutoConvert = s.PlatformAutoConvert(ctx)
 	cfg, err := s.orm.ServiceConfig.Query().
 		Where(serviceconfig.ConfigKeyEQ(OverageCapConfigKey), serviceconfig.TenantIDIsNil()).Only(ctx)
 	switch {

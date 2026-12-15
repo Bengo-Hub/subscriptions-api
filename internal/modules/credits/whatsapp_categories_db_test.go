@@ -16,9 +16,19 @@ import (
 
 // Postgres-backed (skipped unless TEST_DATABASE_URL is set).
 
-// A send spends only from its own category's wallet: utility credits never pay for a promotion.
+// setAutoConvert switches WhatsApp auto-convert at platform level for the test.
+func (f *fixture) setAutoConvert(t *testing.T, on bool) {
+	t.Helper()
+	if err := f.svc.SetPlatformAutoConvert(context.Background(), on); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// With auto-convert switched off, a send spends only from its own category's wallet: utility
+// credits never pay for a promotion.
 func TestWhatsAppCategorySpendsOnlyItsOwnWallet(t *testing.T) {
 	f := newFixture(t, map[string]any{})
+	f.setAutoConvert(t, false)
 	f.grant(t, billing.ServiceWhatsAppUtility, KindBundle, "bundle_100", "u1", 1)
 
 	if d := f.spend(t, billing.ServiceWhatsAppMarketing, 1, "promo-1"); d.Allowed || d.Reason != billing.ReasonInsufficient {
@@ -42,6 +52,7 @@ func TestWhatsAppCategorySpendsOnlyItsOwnWallet(t *testing.T) {
 // Any category purchase activates the one whatsapp_messaging row, and only one row ever exists.
 func TestAnyWhatsAppCategoryPurchaseActivatesWhatsApp(t *testing.T) {
 	f := newFixture(t, map[string]any{})
+	f.setAutoConvert(t, false)
 	if d := f.spend(t, billing.ServiceWhatsAppUtility, 1, "before"); d.Reason != ReasonServiceNotActivated {
 		t.Fatalf("nothing bought yet: %+v", d)
 	}
@@ -56,6 +67,100 @@ func TestAnyWhatsAppCategoryPurchaseActivatesWhatsApp(t *testing.T) {
 	}
 	if f.bal(t, billing.ServiceWhatsAppMarketing) != 100 || f.bal(t, billing.ServiceWhatsAppService) != 100 {
 		t.Fatal("each purchase lands in its own wallet")
+	}
+}
+
+// Auto-convert is on by default: an empty category takes the shortfall from the fullest other one
+// and the move shows in that category's history. A tenant's own setting overrides the platform's.
+func TestWhatsAppAutoConvertDefaultOnAndSwitchable(t *testing.T) {
+	f := newFixture(t, map[string]any{})
+	ctx := context.Background()
+	f.grant(t, billing.ServiceWhatsAppUtility, KindBundle, "bundle_100", "u1", 1)
+
+	if c, err := f.svc.Check(ctx, f.tenantID, billing.ServiceWhatsAppMarketing, 1, false); err != nil || !c.Allowed {
+		t.Fatalf("check answers like consume: %+v %v", c, err)
+	}
+	d := f.spend(t, billing.ServiceWhatsAppMarketing, 1, "promo-1")
+	if !d.Allowed || len(d.Converted) != 1 || d.Converted[0].FromUnits != 4 {
+		t.Fatalf("default on converts 4 updates into one promotion: %+v", d)
+	}
+	if f.bal(t, billing.ServiceWhatsAppUtility) != 96 || f.bal(t, billing.ServiceWhatsAppMarketing) != 0 {
+		t.Fatalf("balances: utility %d marketing %d", f.bal(t, billing.ServiceWhatsAppUtility), f.bal(t, billing.ServiceWhatsAppMarketing))
+	}
+	hist, _, err := f.svc.Wallets().ListServiceTransactions(ctx, f.tenantID, billing.ServiceWhatsAppMarketing, "", 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, e := range hist {
+		if e.Action == "rebalance_in" && e.Description == "Moved 4 credits from Order, payment and account updates (KES 4.00)" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the move is missing from the activity: %+v", hist)
+	}
+
+	f.setAutoConvert(t, false)
+	if s, err := f.svc.Settings(ctx); err != nil || s.WhatsAppAutoConvert {
+		t.Fatalf("settings show the switch: %+v %v", s, err)
+	}
+	if c, err := f.svc.Check(ctx, f.tenantID, billing.ServiceWhatsAppMarketing, 1, false); err != nil || c.Allowed {
+		t.Fatalf("check switched off: %+v %v", c, err)
+	}
+	if d := f.spend(t, billing.ServiceWhatsAppMarketing, 1, "promo-2"); d.Allowed || d.Reason != billing.ReasonInsufficient {
+		t.Fatalf("switched off blocks as before: %+v", d)
+	}
+	// The tenant's own row wins over the platform's.
+	tid := f.tenantID
+	if err := f.svc.setConfigValue(ctx, &tid, AutoConvertConfigKey, "true", "bool", "test"); err != nil {
+		t.Fatal(err)
+	}
+	f.svc.avail.clear()
+	if d := f.spend(t, billing.ServiceWhatsAppMarketing, 1, "promo-3"); !d.Allowed {
+		t.Fatalf("tenant override on: %+v", d)
+	}
+}
+
+// The spread dry run plans exact moves and writes nothing; apply moves them once per key.
+func TestWhatsAppSpreadDryRunThenApply(t *testing.T) {
+	f := newFixture(t, map[string]any{})
+	ctx := context.Background()
+	f.setAutoConvert(t, false)
+	f.grant(t, billing.ServiceWhatsAppMarketing, KindBundle, "bundle_500", "m1", 1) // 500 promotions, KES 2000
+	for i := 0; i < 3; i++ {
+		f.spend(t, billing.ServiceWhatsAppMarketing, 5, "promo-"+string(rune('a'+i)))
+	}
+
+	rep, err := f.svc.SpreadWhatsApp(ctx, SpreadParams{TenantID: f.tenantID})
+	if err != nil || !rep.DryRun || len(rep.Tenants) != 1 {
+		t.Fatalf("dry run %+v %v", rep, err)
+	}
+	p := rep.Tenants[0]
+	if p.Before[billing.ServiceWhatsAppMarketing] != 485 || p.Used[billing.ServiceWhatsAppMarketing] != 15 || p.MarketingPeakDay != 15 {
+		t.Fatalf("plan inputs %+v", p)
+	}
+	if p.After[billing.ServiceWhatsAppService] != 20 || p.After[billing.ServiceWhatsAppAuthentication] != 20 || p.ValueKES != "1940.00" {
+		t.Fatalf("plan %+v", p)
+	}
+	if billing.WhatsAppTotalValueKES(p.After) != p.ValueKES || p.Applied {
+		t.Fatalf("dry run value %s after %s", p.ValueKES, billing.WhatsAppTotalValueKES(p.After))
+	}
+	if f.bal(t, billing.ServiceWhatsAppMarketing) != 485 || f.bal(t, billing.ServiceWhatsAppService) != 0 {
+		t.Fatal("a dry run writes nothing")
+	}
+
+	rep, err = f.svc.SpreadWhatsApp(ctx, SpreadParams{TenantID: f.tenantID, Apply: true, Key: "spread-test"})
+	if err != nil || rep.DryRun || !rep.Tenants[0].Applied || rep.Tenants[0].Error != "" {
+		t.Fatalf("apply %+v %v", rep, err)
+	}
+	if f.bal(t, billing.ServiceWhatsAppService) != 20 || f.bal(t, billing.ServiceWhatsAppAuthentication) != 20 || f.bal(t, billing.ServiceWhatsAppMarketing) != 475 {
+		t.Fatalf("applied balances: service %d auth %d marketing %d", f.bal(t, billing.ServiceWhatsAppService),
+			f.bal(t, billing.ServiceWhatsAppAuthentication), f.bal(t, billing.ServiceWhatsAppMarketing))
+	}
+	rep, err = f.svc.SpreadWhatsApp(ctx, SpreadParams{TenantID: f.tenantID, Apply: true, Key: "spread-test"})
+	if err != nil || !rep.Tenants[0].Replayed || f.bal(t, billing.ServiceWhatsAppMarketing) != 475 {
+		t.Fatalf("a repeat with the same key moves nothing: %+v %v", rep, err)
 	}
 }
 

@@ -212,6 +212,9 @@ func (s *Service) Consume(ctx context.Context, in ConsumeInput) (Decision, error
 		SubscriptionID: cov.Sub.ID, AllowOverage: cov.OverageOK, UnlimitedQuota: cov.Unlimited && cov.QuotaLive,
 		BoughtFirst: in.BoughtFirst, AllowOwed: in.AllowOwed,
 	}
+	if spec.Group == billing.GroupWhatsApp {
+		req.AutoConvert = s.AutoConvertEnabled(ctx, in.TenantID)
+	}
 	if !cov.QuotaLive {
 		// An expired tier must not keep spending its stale allowance between the expiry and the
 		// next quota job run.
@@ -399,6 +402,22 @@ func (s *Service) Check(ctx context.Context, tenantID uuid.UUID, service string,
 	have := bundleBal + quotaBal
 	if have >= units {
 		return decide(true, ""), nil
+	}
+	// Consume would cover the shortfall from another WhatsApp category (auto-convert), so the
+	// check says yes too.
+	if spec.Group == billing.GroupWhatsApp && s.AutoConvertEnabled(ctx, tenantID) {
+		bal := map[string]int64{}
+		for _, c := range billing.WhatsAppCategories() {
+			if c.Code == spec.BundleTag {
+				continue
+			}
+			if b, err := s.wallets.GetBalance(ctx, tenantID, c.Code); err == nil {
+				bal[c.Code] = b.Balance
+			}
+		}
+		if billing.CanAutoConvert(spec.BundleTag, units-have, bal) {
+			return decide(true, ""), nil
+		}
 	}
 	if !cov.OverageOK {
 		return decide(false, billing.ReasonInsufficient), nil

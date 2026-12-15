@@ -14,7 +14,7 @@ var (
 		{Name: "id", Type: field.TypeUUID},
 		{Name: "tenant_id", Type: field.TypeUUID},
 		{Name: "service_tag", Type: field.TypeString, Size: 64},
-		{Name: "action", Type: field.TypeEnum, Enums: []string{"grant", "topup", "deduction", "refund", "adjustment", "overage"}},
+		{Name: "action", Type: field.TypeEnum, Enums: []string{"grant", "topup", "deduction", "refund", "adjustment", "overage", "rebalance_out", "rebalance_in"}},
 		{Name: "tokens", Type: field.TypeInt64},
 		{Name: "new_balance", Type: field.TypeInt64},
 		{Name: "endpoint_pattern", Type: field.TypeString, Nullable: true, Size: 128},

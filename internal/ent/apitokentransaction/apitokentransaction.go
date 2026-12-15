@@ -108,12 +108,14 @@ type Action string
 
 // Action values.
 const (
-	ActionGrant      Action = "grant"
-	ActionTopup      Action = "topup"
-	ActionDeduction  Action = "deduction"
-	ActionRefund     Action = "refund"
-	ActionAdjustment Action = "adjustment"
-	ActionOverage    Action = "overage"
+	ActionGrant        Action = "grant"
+	ActionTopup        Action = "topup"
+	ActionDeduction    Action = "deduction"
+	ActionRefund       Action = "refund"
+	ActionAdjustment   Action = "adjustment"
+	ActionOverage      Action = "overage"
+	ActionRebalanceOut Action = "rebalance_out"
+	ActionRebalanceIn  Action = "rebalance_in"
 )
 
 func (a Action) String() string {
@@ -123,7 +125,7 @@ func (a Action) String() string {
 // ActionValidator is a validator for the "action" field enum values. It is called by the builders before save.
 func ActionValidator(a Action) error {
 	switch a {
-	case ActionGrant, ActionTopup, ActionDeduction, ActionRefund, ActionAdjustment, ActionOverage:
+	case ActionGrant, ActionTopup, ActionDeduction, ActionRefund, ActionAdjustment, ActionOverage, ActionRebalanceOut, ActionRebalanceIn:
 		return nil
 	default:
 		return fmt.Errorf("apitokentransaction: invalid enum value for action field: %q", a)

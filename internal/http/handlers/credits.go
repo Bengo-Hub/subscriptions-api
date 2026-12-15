@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	httpware "github.com/Bengo-Hub/httpware"
 	"net/http"
 	"strconv"
@@ -773,11 +774,13 @@ type creditAdminSettingsRequest struct {
 	// Channels switch credit channels on or off for every business, e.g. {"sms": true} once an
 	// SMS provider is fully configured. A business's own service_configs row overrides it.
 	Channels map[string]bool `json:"channels"`
+	// WhatsAppAutoConvert switches WhatsApp auto-convert for every business (on by default).
+	WhatsAppAutoConvert *bool `json:"whatsapp_auto_convert"`
 }
 
 // AdminPutSettings godoc
 // @Summary Change platform messaging settings (platform owner)
-// @Description overage_cap_kes is the most unpaid overage in KES a tenant can run up before SMS and WhatsApp sends pause. 0 means no cap, the maximum is 1,000,000, two decimal places at most. Takes effect immediately on the serving replica and within one minute on the others. low_balance_ratio (0.01 to 0.9) and low_balance_units (0 to 1,000,000) are the platform default low-balance alert lines every tenant inherits. channels switches credit channels (sms, whatsapp, ai_credits) for every business; a channel that is off cannot be bought or used. SMS is off until set. Send any one or more fields.
+// @Description overage_cap_kes is the most unpaid overage in KES a tenant can run up before SMS and WhatsApp sends pause. 0 means no cap, the maximum is 1,000,000, two decimal places at most. Takes effect immediately on the serving replica and within one minute on the others. low_balance_ratio (0.01 to 0.9) and low_balance_units (0 to 1,000,000) are the platform default low-balance alert lines every tenant inherits. channels switches credit channels (sms, whatsapp, ai_credits) for every business; a channel that is off cannot be bought or used. SMS is off until set. whatsapp_auto_convert (default true) lets a WhatsApp send whose own category is empty take credits from the fullest other category at the price ratio. Send any one or more fields.
 // @Tags Credits
 // @Accept json
 // @Produce json
@@ -790,8 +793,9 @@ type creditAdminSettingsRequest struct {
 func (h *CreditsHandler) AdminPutSettings(w http.ResponseWriter, r *http.Request) {
 	var req creditAdminSettingsRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil ||
-		(req.OverageCapKES == nil && req.LowBalanceRatio == nil && req.LowBalanceUnits == nil && len(req.Channels) == 0) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "send overage_cap_kes, low_balance_ratio, low_balance_units or channels"})
+		(req.OverageCapKES == nil && req.LowBalanceRatio == nil && req.LowBalanceUnits == nil && len(req.Channels) == 0 &&
+			req.WhatsAppAutoConvert == nil) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "send overage_cap_kes, low_balance_ratio, low_balance_units, channels or whatsapp_auto_convert"})
 		return
 	}
 	if req.OverageCapKES != nil {
@@ -811,6 +815,13 @@ func (h *CreditsHandler) AdminPutSettings(w http.ResponseWriter, r *http.Request
 	if len(req.Channels) > 0 {
 		if err := h.svc.SetPlatformChannels(r.Context(), req.Channels); err != nil {
 			h.log.Error("credits admin channel update failed", zap.Error(err))
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save settings"})
+			return
+		}
+	}
+	if req.WhatsAppAutoConvert != nil {
+		if err := h.svc.SetPlatformAutoConvert(r.Context(), *req.WhatsAppAutoConvert); err != nil {
+			h.log.Error("credits admin auto-convert update failed", zap.Error(err))
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save settings"})
 			return
 		}
@@ -837,6 +848,39 @@ func (h *CreditsHandler) AdminPutSettings(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// AdminWhatsAppSpread godoc
+// @Summary Spread WhatsApp credit value between categories (platform owner)
+// @Description Per tenant, splits the total KES value of its WhatsApp credits by use in the last days (default 90), floors first: service_floor replies (20), authentication_floor sign-in codes (20), and promotions keep the larger of marketing_floor (50) and the busiest day of promotions. Moves are exact at the price ratio; what does not make a whole credit stays where it is. A dry run (the default) writes nothing; apply true writes the moves under key plus the tenant id, so a repeat moves nothing twice. tenant_id limits the run to one tenant.
+// @Tags Credits
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body credits.SpreadParams false "Options"
+// @Success 200 {object} credits.SpreadReport
+// @Failure 400 {object} map[string]string
+// @Failure 403 {object} map[string]string
+// @Router /admin/credits/whatsapp/spread [post]
+func (h *CreditsHandler) AdminWhatsAppSpread(w http.ResponseWriter, r *http.Request) {
+	var p credits.SpreadParams
+	if r.ContentLength != 0 {
+		if err := json.NewDecoder(r.Body).Decode(&p); err != nil && !errors.Is(err, io.EOF) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
+			return
+		}
+	}
+	rep, err := h.svc.SpreadWhatsApp(r.Context(), p)
+	if err != nil {
+		if errors.Is(err, credits.ErrInvalidAdminQuery) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		h.log.Error("whatsapp spread failed", zap.Error(err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "spread failed"})
+		return
+	}
+	writeJSON(w, http.StatusOK, rep)
 }
 
 // Referrals godoc
