@@ -178,6 +178,10 @@ func (s *Service) SpreadWhatsApp(ctx context.Context, p SpreadParams) (SpreadRep
 		}
 	}
 	used.Close()
+	// A read cut short would plan from partial use, so it stops the run.
+	if err := used.Err(); err != nil {
+		return SpreadReport{}, fmt.Errorf("spread usage rows: %w", err)
+	}
 
 	peak, err := db.QueryContext(ctx, `
 		SELECT tenant_id, MAX(n)::bigint FROM (
@@ -204,6 +208,9 @@ func (s *Service) SpreadWhatsApp(ctx context.Context, p SpreadParams) (SpreadRep
 		}
 	}
 	peak.Close()
+	if err := peak.Err(); err != nil {
+		return SpreadReport{}, fmt.Errorf("spread marketing peak rows: %w", err)
+	}
 
 	kept := rep.Tenants[:0]
 	for _, t := range rep.Tenants {

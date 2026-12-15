@@ -586,8 +586,9 @@ var featureCatalog = mergeSharedCodes(func() []catalogEntry {
 		feat("sms_notifications", platform, "Platform & API", "SMS Notifications"),
 		feat("push_notifications", platform, "Platform & API", "Push Notifications"),
 		// Messaging behaviours every business has (owner, 2026-12-15), on every plan through
-		// universalFeatures: birthday greetings from notifications, the monthly WhatsApp inbox
-		// archive, and WhatsApp credit auto-convert (switched by credits.whatsapp_auto_convert).
+		// universalFeatures: birthday greetings from notifications and WhatsApp credit auto-convert
+		// (switched by credits.whatsapp_auto_convert). The monthly WhatsApp inbox archive is in the
+		// catalog but on no plan until it is switched on in notifications-api.
 		feat("birthday_greetings", platform, "Platform & API", "Birthday Greetings (email and WhatsApp)").
 			described("Sends each contact a birthday greeting by email and WhatsApp on the day."),
 		feat("whatsapp_inbox_archive", platform, "Platform & API", "Monthly WhatsApp Inbox Archive").
