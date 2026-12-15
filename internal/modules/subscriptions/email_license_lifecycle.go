@@ -23,14 +23,15 @@ import (
 )
 
 // Email licence lifecycle (Phase 4 of the 2026-11-30 mail plan). expires_at is the date a seat is
-// paid through. Each seat costs its plan's monthly price per month:
+// paid through. Each seat costs its plan's price for its billing cycle, a month or a year
+// (email_license_cycle.go):
 //
-//	expires_at - RenewLead   the next month is billed (saved card, else a pay link)
+//	expires_at - RenewLead   the next period is billed (saved card, else a pay link)
 //	expires_at               unpaid seats keep working through the grace period
 //	expires_at + Grace       unpaid seats are SUSPENDED (suspend_reason "billing")
 //	+ Suspension             still unpaid, the seat is EXPIRED (the provisioner archives it)
 //
-// Paying the renewal at any point before expiry extends expires_at by one month and lifts a billing
+// Paying the renewal at any point before expiry extends expires_at by one period and lifts a billing
 // suspension (license.reactivated). Every payment uses the email_license_purchase reference type,
 // which Treasury already books as a platform-billed seat purchase; metadata.kind tells a purchase,
 // a renewal and an upgrade apart.
@@ -107,9 +108,6 @@ func (s *Service) emailLicensePolicy() EmailLicensePolicy {
 	}
 	return DefaultEmailLicensePolicy()
 }
-
-// EmailLicensePeriodEnd is the end of the one-month period that starts at from.
-func EmailLicensePeriodEnd(from time.Time) time.Time { return from.UTC().AddDate(0, 1, 0) }
 
 // emailLicenseTreasury is the part of Treasury the lifecycle calls; *Service implements it.
 type emailLicenseTreasury interface {
@@ -236,10 +234,12 @@ func (s *Service) BillDueEmailLicenseRenewals(ctx context.Context, log *zap.Logg
 	return billed, nil
 }
 
-// emailRenewalItem is one seat of a renewal payment: the seat and the expires_at it renews from.
+// emailRenewalItem is one seat of a renewal payment: the seat, the expires_at it renews from and
+// the cycle that was billed.
 type emailRenewalItem struct {
 	LicenseID uuid.UUID
 	PaidFrom  time.Time
+	Cycle     string
 }
 
 func emailRenewalReference(tenantID uuid.UUID, lics []*ent.EmailLicense) string {
@@ -261,7 +261,7 @@ type emailRenewalBill struct {
 	req      map[string]any
 }
 
-// newEmailRenewalBill prices the next month of lics (each with its EmailPlan edge loaded) and
+// newEmailRenewalBill prices the next period of lics (each with its EmailPlan edge loaded) and
 // builds the Treasury intent request. The reference is derived from the seats and their period,
 // so the same seats and period always ask Treasury for the same intent.
 func newEmailRenewalBill(ts *ent.TenantSubscription, lics []*ent.EmailLicense) *emailRenewalBill {
@@ -269,8 +269,11 @@ func newEmailRenewalBill(ts *ent.TenantSubscription, lics []*ent.EmailLicense) *
 	items := make([]any, 0, len(lics))
 	earliest := *lics[0].ExpiresAt
 	for _, lic := range lics {
-		amount += lic.Edges.EmailPlan.PricePerUserMonthly
+		cycle := emailBillingCycle(lic.Metadata)
+		amount += emailPlanPrice(lic.Edges.EmailPlan, cycle)
 		items = append(items, map[string]any{
+			metaEmailBillingCycle: cycle,
+
 			"license_id": lic.ID.String(),
 			"expires_at": lic.ExpiresAt.UTC().Format(time.RFC3339),
 			"plan_code":  lic.Edges.EmailPlan.Code,
@@ -292,13 +295,12 @@ func newEmailRenewalBill(ts *ent.TenantSubscription, lics []*ent.EmailLicense) *
 		"reference_id":   ref,
 		"reference_type": EmailLicenseRefType,
 		"source_service": "subscriptions",
-		"description":    fmt.Sprintf("Email hosting renewal: %s for one month", seats),
+		"description":    fmt.Sprintf("Email hosting renewal: %s %s", seats, emailRenewalPeriodLabel(lics)),
 		"customer_email": email,
 		"metadata": map[string]any{
 			"kind":      EmailPaymentKindRenewal,
 			"tenant_id": ts.TenantID.String(),
-			"licenses":  items,
-			"months":    1,
+			"licenses":  items, // each line carries its own billing_cycle
 		},
 	}
 	return &emailRenewalBill{ts: ts, lics: lics, amount: amount, earliest: earliest, items: items, ref: ref, req: req}
@@ -513,8 +515,8 @@ func (s *Service) HandleEmailLicensePaymentFailed(ctx context.Context, tenantID,
 	return n > 0, err
 }
 
-// emailRenewalPlanLines summarises a renewal by plan, in first-seen order, for the renewal notice:
-// [{plan_code, plan_name, seats, price_per_seat}].
+// emailRenewalPlanLines summarises a renewal by plan and cycle, in first-seen order, for the renewal
+// notice: [{plan_code, plan_name, billing_cycle, seats, price_per_seat}].
 func emailRenewalPlanLines(lics []*ent.EmailLicense) []any {
 	var order []string
 	lines := map[string]map[string]any{}
@@ -523,17 +525,20 @@ func emailRenewalPlanLines(lics []*ent.EmailLicense) []any {
 		if p == nil {
 			continue
 		}
-		line, ok := lines[p.Code]
+		cycle := emailBillingCycle(lic.Metadata)
+		key := p.Code + "|" + cycle
+		line, ok := lines[key]
 		if !ok {
-			line = map[string]any{"plan_code": p.Code, "plan_name": p.Name, "seats": 0, "price_per_seat": p.PricePerUserMonthly}
-			lines[p.Code] = line
-			order = append(order, p.Code)
+			line = map[string]any{"plan_code": p.Code, "plan_name": p.Name, "seats": 0,
+				"price_per_seat": emailPlanPrice(p, cycle), metaEmailBillingCycle: cycle}
+			lines[key] = line
+			order = append(order, key)
 		}
 		line["seats"] = line["seats"].(int) + 1
 	}
 	out := make([]any, 0, len(order))
-	for _, code := range order {
-		out = append(out, lines[code])
+	for _, key := range order {
+		out = append(out, lines[key])
 	}
 	return out
 }
@@ -556,13 +561,13 @@ func parseEmailRenewalItems(meta map[string]any) ([]emailRenewalItem, error) {
 		if err != nil {
 			return nil, fmt.Errorf("renewal payment has a bad expires_at %q", fromStr)
 		}
-		out = append(out, emailRenewalItem{LicenseID: id, PaidFrom: from.UTC()})
+		out = append(out, emailRenewalItem{LicenseID: id, PaidFrom: from.UTC(), Cycle: emailBillingCycle(m)})
 	}
 	return out, nil
 }
 
-// applyEmailLicenseRenewal extends each paid seat by one month from the expires_at it was billed
-// for, and lifts a billing suspension. A seat already past that date was renewed before (a
+// applyEmailLicenseRenewal extends each paid seat by the billed period from the expires_at it was
+// billed for, and lifts a billing suspension. A seat already past that date was renewed before (a
 // redelivery, or the webhook and the payment event both arriving), so it is left alone.
 func (s *Service) applyEmailLicenseRenewal(ctx context.Context, tenantID uuid.UUID, paymentKey string, items []emailRenewalItem) (int, error) {
 	tsID, err := s.client.TenantSubscription.Query().Where(tenantsubscription.TenantIDEQ(tenantID)).OnlyID(ctx)
@@ -592,7 +597,7 @@ func (s *Service) applyEmailLicenseRenewal(ctx context.Context, tenantID uuid.UU
 		}
 		meta := copyMeta(lic.Metadata)
 		meta[metaLastRenewalPayment] = paymentKey
-		upd := tx.EmailLicense.UpdateOneID(lic.ID).SetExpiresAt(EmailLicensePeriodEnd(it.PaidFrom)).SetMetadata(meta)
+		upd := tx.EmailLicense.UpdateOneID(lic.ID).SetExpiresAt(EmailLicensePeriodEnd(it.PaidFrom, it.Cycle)).SetMetadata(meta)
 		reactivate := suspendedForBilling(lic)
 		if reactivate {
 			upd = upd.SetStatus(restoredStatus(lic)).ClearSuspendReason()
@@ -664,16 +669,16 @@ func (s *Service) FulfillEmailLicensePayment(ctx context.Context, tenantID, inte
 		if !ok {
 			return fmt.Errorf("payment intent %s has no valid plan_code/quantity in metadata", intentID)
 		}
-		_, err = s.FulfillEmailLicensePurchase(ctx, tenantID, intentID, planCode, quantity)
+		_, err = s.FulfillEmailLicensePurchase(ctx, tenantID, intentID, planCode, quantity, emailBillingCycle(paid.Metadata))
 		return err
 	}
 }
 
-// ProratedEmailUpgradeCharge is what moving a seat from fromPrice to toPrice (monthly) costs now:
-// the price difference for the unused share of the current month, plus a whole month's difference
-// when the next month was already billed at the old price. Whole KES, rounded up. A downgrade or a
-// same-price move costs nothing (no refund either).
-func ProratedEmailUpgradeCharge(fromPrice, toPrice float64, expiresAt *time.Time, nextPeriodBilled bool, now time.Time) float64 {
+// ProratedEmailUpgradeCharge is what moving a seat from fromPrice to toPrice (both for one cycle)
+// costs now: the price difference for the unused share of the current period, plus a whole period's
+// difference when the next one was already billed at the old price. Whole KES, rounded up. A
+// downgrade or a same-price move costs nothing (no refund either).
+func ProratedEmailUpgradeCharge(fromPrice, toPrice float64, expiresAt *time.Time, nextPeriodBilled bool, now time.Time, cycle string) float64 {
 	diff := toPrice - fromPrice
 	if diff <= 0 {
 		return 0
@@ -681,7 +686,7 @@ func ProratedEmailUpgradeCharge(fromPrice, toPrice float64, expiresAt *time.Time
 	share := 1.0
 	if expiresAt != nil {
 		end := expiresAt.UTC()
-		total := end.Sub(end.AddDate(0, -1, 0))
+		total := end.Sub(end.AddDate(0, -emailCycleMonths(cycle), 0))
 		remaining := end.Sub(now)
 		if remaining < 0 {
 			remaining = 0
@@ -752,7 +757,7 @@ func (s *Service) UpgradeEmailLicense(ctx context.Context, tenantID, licenseID u
 		"reference_id":   NewPurchaseReference("EMAILUPG", tenantID, newPlan.Code),
 		"reference_type": EmailLicenseRefType,
 		"source_service": "subscriptions",
-		"description":    fmt.Sprintf("Email hosting upgrade: 1 seat %s to %s (rest of the month)", fromCode, newPlan.Code),
+		"description":    fmt.Sprintf("Email hosting upgrade: 1 seat %s to %s (rest of the %s)", fromCode, newPlan.Code, emailCycleNoun(quote.BillingCycle)),
 		"callback_url":   returnURL,
 		"metadata":       meta,
 	})
@@ -768,8 +773,12 @@ type EmailLicenseUpgradeQuote struct {
 	ToPlanCode   string  `json:"to_plan_code"`
 	Amount       float64 `json:"amount"`
 	Currency     string  `json:"currency"`
-	// NextPeriodBilled means the coming month was already billed at the old price, so the quote
-	// includes a whole month's difference on top of the rest of this month.
+	// BillingCycle is the seat's cycle; a plan change keeps it.
+	BillingCycle string `json:"billing_cycle"`
+	// RenewalPrice is what the seat costs per cycle on the new plan.
+	RenewalPrice float64 `json:"renewal_price"`
+	// NextPeriodBilled means the coming period was already billed at the old price, so the quote
+	// includes a whole period's difference on top of the rest of this one.
 	NextPeriodBilled bool `json:"next_period_billed"`
 }
 
@@ -792,10 +801,12 @@ func (s *Service) prepareEmailLicenseUpgrade(ctx context.Context, tenantID, lice
 	if err != nil {
 		return nil, nil, EmailLicenseUpgradeQuote{}, fmt.Errorf("%w %q", ErrUnknownEmailPlan, planCode)
 	}
-	q := EmailLicenseUpgradeQuote{ToPlanCode: newPlan.Code, Currency: "KES"}
+	cycle := emailBillingCycle(lic.Metadata)
+	newPrice := emailPlanPrice(newPlan, cycle)
+	q := EmailLicenseUpgradeQuote{ToPlanCode: newPlan.Code, Currency: "KES", BillingCycle: cycle, RenewalPrice: newPrice}
 	fromPrice := 0.0
 	if lic.Edges.EmailPlan != nil {
-		fromPrice, q.FromPlanCode = lic.Edges.EmailPlan.PricePerUserMonthly, lic.Edges.EmailPlan.Code
+		fromPrice, q.FromPlanCode = emailPlanPrice(lic.Edges.EmailPlan, cycle), lic.Edges.EmailPlan.Code
 	}
 	if lic.EmailPlanID == newPlan.ID {
 		return lic, newPlan, q, nil
@@ -804,7 +815,7 @@ func (s *Service) prepareEmailLicenseUpgrade(ctx context.Context, tenantID, lice
 		billed, _ := lic.Metadata[metaRenewalBilledFor].(string)
 		q.NextPeriodBilled = billed == lic.ExpiresAt.UTC().Format(time.RFC3339)
 	}
-	q.Amount = ProratedEmailUpgradeCharge(fromPrice, newPlan.PricePerUserMonthly, lic.ExpiresAt, q.NextPeriodBilled, now)
+	q.Amount = ProratedEmailUpgradeCharge(fromPrice, newPrice, lic.ExpiresAt, q.NextPeriodBilled, now, cycle)
 	return lic, newPlan, q, nil
 }
 

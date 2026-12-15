@@ -133,6 +133,8 @@ type purchaseLicensesInput struct {
 	PlanCode  string `json:"plan_code"`
 	Quantity  int    `json:"quantity"`
 	ReturnURL string `json:"return_url"`
+	// BillingCycle is "monthly" (the default) or "yearly".
+	BillingCycle string `json:"billing_cycle"`
 }
 
 // PurchaseEmailLicenses handles POST /api/v1/email/licenses/purchase.
@@ -161,6 +163,11 @@ func (h *EmailLicenseHandler) PurchaseEmailLicenses(w http.ResponseWriter, r *ht
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "quantity must be positive"})
 		return
 	}
+	cycle, err := subscriptions.ParseEmailBillingCycle(in.BillingCycle)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 
 	ctx := r.Context()
 
@@ -184,6 +191,8 @@ func (h *EmailLicenseHandler) PurchaseEmailLicenses(w http.ResponseWriter, r *ht
 		PlanCode:  in.PlanCode,
 		Quantity:  in.Quantity,
 		ReturnURL: in.ReturnURL,
+
+		BillingCycle: cycle,
 	})
 	if err != nil {
 		h.log.Error("create email license purchase intent failed", zap.String("tenant_id", tenantID.String()), zap.Error(err))
@@ -196,6 +205,8 @@ func (h *EmailLicenseHandler) PurchaseEmailLicenses(w http.ResponseWriter, r *ht
 		"plan_code": in.PlanCode,
 		"quantity":  in.Quantity,
 		"intent":    treasuryResp,
+
+		"billing_cycle": cycle,
 	})
 }
 

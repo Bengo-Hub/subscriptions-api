@@ -27,7 +27,7 @@ func TestProratedEmailUpgradeCharge(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := ProratedEmailUpgradeCharge(c.from, c.to, c.expires, c.billedNext, now)
+			got := ProratedEmailUpgradeCharge(c.from, c.to, c.expires, c.billedNext, now, EmailBillingMonthly)
 			if got != c.want {
 				t.Fatalf("charge %v, want %v", got, c.want)
 			}

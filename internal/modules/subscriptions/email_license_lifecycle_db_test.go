@@ -107,7 +107,7 @@ func (f *emailFixture) tenant(t *testing.T, meta map[string]any) uuid.UUID {
 // seats buys n seats (as a paid purchase) and sets their expires_at.
 func (f *emailFixture) seats(t *testing.T, tenantID uuid.UUID, plan string, n int, expires time.Time) []*ent.EmailLicense {
 	t.Helper()
-	lics, err := f.svc.FulfillEmailLicensePurchase(context.Background(), tenantID, uuid.New(), plan, n)
+	lics, err := f.svc.FulfillEmailLicensePurchase(context.Background(), tenantID, uuid.New(), plan, n, EmailBillingMonthly)
 	if err != nil || len(lics) != n {
 		t.Fatalf("purchase: %v (%d seats)", err, len(lics))
 	}
@@ -142,7 +142,7 @@ func TestEmailPurchaseSetsExpiryAndIsIdempotent(t *testing.T) {
 	tenantID := f.tenant(t, nil)
 	intent := uuid.New()
 	before := time.Now().UTC()
-	lics, err := f.svc.FulfillEmailLicensePurchase(context.Background(), tenantID, intent, "EMAIL_LITE", 2)
+	lics, err := f.svc.FulfillEmailLicensePurchase(context.Background(), tenantID, intent, "EMAIL_LITE", 2, EmailBillingMonthly)
 	if err != nil || len(lics) != 2 {
 		t.Fatalf("purchase: %v", err)
 	}
@@ -155,12 +155,51 @@ func TestEmailPurchaseSetsExpiryAndIsIdempotent(t *testing.T) {
 			t.Fatalf("expires_at %v, want about %v (one month)", l.ExpiresAt, want)
 		}
 	}
-	again, err := f.svc.FulfillEmailLicensePurchase(context.Background(), tenantID, intent, "EMAIL_LITE", 2)
+	again, err := f.svc.FulfillEmailLicensePurchase(context.Background(), tenantID, intent, "EMAIL_LITE", 2, EmailBillingMonthly)
 	if err != nil || len(again) != 0 {
 		t.Fatalf("second delivery granted %d seats, err %v", len(again), err)
 	}
 	if n := f.client.EmailLicense.Query().CountX(context.Background()); n != 2 {
 		t.Fatalf("%d seats after a redelivery, want 2", n)
+	}
+}
+
+func TestEmailYearlySeatRenewsForAYear(t *testing.T) {
+	f := newEmailFixture(t)
+	ctx := context.Background()
+	f.client.EmailPlan.UpdateOneID(f.plans["EMAIL_LITE"].ID).SetPricePerUserYearly(960).ExecX(ctx)
+	tenantID := f.tenant(t, nil)
+	before := time.Now().UTC()
+	lics, err := f.svc.FulfillEmailLicensePurchase(ctx, tenantID, uuid.New(), "EMAIL_LITE", 1, EmailBillingYearly)
+	if err != nil || len(lics) != 1 {
+		t.Fatalf("purchase: %v", err)
+	}
+	if d := lics[0].ExpiresAt.Sub(before.AddDate(1, 0, 0)); d < -time.Minute || d > time.Minute {
+		t.Fatalf("expires_at %v, want a year from now", lics[0].ExpiresAt)
+	}
+
+	paidFrom := time.Now().UTC().Add(48 * time.Hour).Truncate(time.Second)
+	f.client.EmailLicense.UpdateOneID(lics[0].ID).SetExpiresAt(paidFrom).ExecX(ctx)
+	if n, err := f.svc.BillDueEmailLicenseRenewals(ctx, zap.NewNop(), time.Now().UTC()); err != nil || n != 1 {
+		t.Fatalf("billed %d, %v", n, err)
+	}
+	req := f.treasury.intents[0]
+	if req["amount"] != 960.0 {
+		t.Fatalf("renewal amount %v, want the yearly price", req["amount"])
+	}
+	items, err := parseEmailRenewalItems(req["metadata"].(map[string]any))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := f.svc.applyEmailLicenseRenewal(ctx, tenantID, "pay-1", items); err != nil || n != 1 {
+		t.Fatalf("renewed %d, %v", n, err)
+	}
+	got := f.reload(t, lics[0].ID)
+	if !got.ExpiresAt.Equal(paidFrom.AddDate(1, 0, 0)) {
+		t.Fatalf("expires_at %v, want %v", got.ExpiresAt, paidFrom.AddDate(1, 0, 0))
+	}
+	if emailBillingCycle(got.Metadata) != EmailBillingYearly {
+		t.Fatal("the seat must stay yearly after a renewal")
 	}
 }
 

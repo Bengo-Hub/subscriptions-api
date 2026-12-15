@@ -22,11 +22,15 @@ import (
 // PurchaseEmailLicenses code path as a bulk buy, just quantity=1, per this
 // session's explicit "single license purchase per user must be supported"
 // requirement) and a bulk purchase.
-func emailLicensePurchaseDescription(quantity int, planCode string) string {
-	if quantity == 1 {
-		return fmt.Sprintf("Email hosting: 1 x %s seat", planCode)
+func emailLicensePurchaseDescription(quantity int, planCode, cycle string) string {
+	period := ""
+	if cycle == EmailBillingYearly {
+		period = " for one year"
 	}
-	return fmt.Sprintf("Email hosting: %d x %s seats", quantity, planCode)
+	if quantity == 1 {
+		return fmt.Sprintf("Email hosting: 1 x %s seat%s", planCode, period)
+	}
+	return fmt.Sprintf("Email hosting: %d x %s seats%s", quantity, planCode, period)
 }
 
 // EmailLicensePurchaseInput carries the plan/quantity for a new email-hosting
@@ -36,6 +40,8 @@ type EmailLicensePurchaseInput struct {
 	PlanCode  string
 	Quantity  int
 	ReturnURL string
+	// BillingCycle is monthly or yearly; empty means monthly.
+	BillingCycle string
 }
 
 // CreateEmailLicensePurchaseIntent creates a Treasury payment intent for N
@@ -56,14 +62,23 @@ func (s *Service) CreateEmailLicensePurchaseIntent(ctx context.Context, in Email
 		return nil, fmt.Errorf("unknown or inactive plan_code %q", in.PlanCode)
 	}
 
+	cycle, err := ParseEmailBillingCycle(in.BillingCycle)
+	if err != nil {
+		return nil, err
+	}
+	price, err := emailPurchasePrice(plan, cycle)
+	if err != nil {
+		return nil, err
+	}
+
 	req := map[string]any{
-		"amount":         plan.PricePerUserMonthly * float64(in.Quantity),
+		"amount":         price * float64(in.Quantity),
 		"currency":       "KES",
 		"payment_method": "pending",
 		"reference_id":   NewPurchaseReference("EMAILLIC", in.TenantID, fmt.Sprintf("%s-%d", in.PlanCode, in.Quantity)),
 		"reference_type": "email_license_purchase",
 		"source_service": "subscriptions",
-		"description":    emailLicensePurchaseDescription(in.Quantity, in.PlanCode),
+		"description":    emailLicensePurchaseDescription(in.Quantity, in.PlanCode, cycle),
 		"callback_url":   in.ReturnURL,
 		// Read back at fulfillment time via GetIntent — plan_code/quantity
 		// don't reliably survive the webhook/NATS notification's own wire
@@ -74,6 +89,8 @@ func (s *Service) CreateEmailLicensePurchaseIntent(ctx context.Context, in Email
 			"tenant_id": in.TenantID.String(),
 			"plan_code": in.PlanCode,
 			"quantity":  in.Quantity,
+
+			metaEmailBillingCycle: cycle,
 		},
 	}
 
@@ -128,7 +145,7 @@ func parsePlanCodeAndQuantity(metadata map[string]any) (planCode string, quantit
 // and its index, so when the webhook and the NATS consumer both deliver the
 // same payment (or either one is redelivered) the second insert hits the
 // primary key, the transaction rolls back and nothing is granted twice.
-func (s *Service) FulfillEmailLicensePurchase(ctx context.Context, tenantID, intentID uuid.UUID, planCode string, quantity int) ([]*ent.EmailLicense, error) {
+func (s *Service) FulfillEmailLicensePurchase(ctx context.Context, tenantID, intentID uuid.UUID, planCode string, quantity int, cycle string) ([]*ent.EmailLicense, error) {
 	if intentID == uuid.Nil {
 		return nil, fmt.Errorf("payment intent id is required to fulfil an email licence purchase")
 	}
@@ -182,14 +199,14 @@ func (s *Service) FulfillEmailLicensePurchase(ctx context.Context, tenantID, int
 		return nil, fmt.Errorf("resolve email-hosting product subscription: %w", err)
 	}
 
-	// Paid through one month from fulfilment (the plan is priced per seat per month). The renewal
-	// job bills the next month before this date; see email_license_lifecycle.go.
-	paidThrough := EmailLicensePeriodEnd(time.Now().UTC())
+	// Paid through one billing cycle (month or year) from fulfilment. The renewal job bills the
+	// next one before this date; see email_license_lifecycle.go.
+	paidThrough := EmailLicensePeriodEnd(time.Now().UTC(), cycle)
 	created := make([]*ent.EmailLicense, 0, quantity)
 	for i := 0; i < quantity; i++ {
 		lic, err := tx.EmailLicense.Create().
 			SetID(EmailLicenseSeatID(intentID, i)).
-			SetMetadata(map[string]any{"purchase_intent_id": intentID.String()}).
+			SetMetadata(map[string]any{"purchase_intent_id": intentID.String(), metaEmailBillingCycle: cycle}).
 			SetTenantSubscriptionID(tenantSub.ID).
 			SetProductSubscriptionID(prodSub.ID).
 			SetEmailPlanID(plan.ID).
