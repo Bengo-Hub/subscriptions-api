@@ -31,7 +31,7 @@ func powerSuiteFeatures(tier int) []string {
 			"payment_links", "transaction_reports", "invoice_generation",
 			"basic_reconciliation", "customer_management",
 			// MarketFlow CRM Starter
-			"contact_management", "lead_management", "basic_campaigns",
+			"contact_management", "crm_birthdays", "lead_management", "basic_campaigns",
 			"landing_pages", "email_sequences", "ai_chat_agent", "shortlinks",
 			// Gateway feature codes (checked by microservices)
 			"basic_inventory_access", "basic_logistics_access", "basic_treasury_access",
@@ -66,7 +66,7 @@ func powerSuiteFeatures(tier int) []string {
 			"ar_tracking", "ap_tracking", "ledger_posting", "tax_codes",
 			"etims_integration",
 			// MarketFlow CRM Growth
-			"contact_management", "lead_management", "unlimited_campaigns",
+			"contact_management", "crm_birthdays", "lead_management", "unlimited_campaigns",
 			"landing_pages", "email_sequences", "ai_chat_agent",
 			"lead_scoring", "funnel_builder", "automation_workflows", "webhooks", "paid_ads_launch",
 			"ticketing", "helpdesk", "sla_policies",
@@ -108,7 +108,7 @@ func powerSuiteFeatures(tier int) []string {
 			"ar_tracking", "ap_tracking", "ledger_posting", "tax_codes",
 			"etims_integration", "equity_payouts",
 			// MarketFlow CRM Professional (webhooks already included from logistics section)
-			"contact_management", "lead_management", "unlimited_campaigns",
+			"contact_management", "crm_birthdays", "lead_management", "unlimited_campaigns",
 			"landing_pages", "email_sequences", "ai_chat_agent",
 			"lead_scoring", "funnel_builder", "automation_workflows", "paid_ads_launch",
 			"ticketing", "helpdesk", "sla_policies",

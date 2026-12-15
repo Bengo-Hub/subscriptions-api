@@ -85,7 +85,7 @@ func marketflowPlanFeatures(tier int) []string {
 	case tier <= 1:
 		// Free tier (owner, 2026-11-11): the public page, contacts, leads and short links only;
 		// campaigns, funnels, the AI chat agent and the rest start at Lite.
-		return unionFeatures(unionFeatures(unionFeatures([]string{"contact_management", "lead_management", "shortlinks", "profile_pages"}, marketflowAIFeatures(tier)),
+		return unionFeatures(unionFeatures(unionFeatures([]string{"contact_management", "crm_birthdays", "lead_management", "shortlinks", "profile_pages"}, marketflowAIFeatures(tier)),
 			marketflowStudioFeatures(tier)), marketflowSEOFeatures(tier))
 	case tier == 2:
 		crm = unionFeatures(psCRMBlock(1), []string{

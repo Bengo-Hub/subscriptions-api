@@ -82,7 +82,7 @@ func psLogisticsBlock(tier int) []string {
 // "every tier is a strict superset" invariant — only a feature disappearing at a higher tier
 // would).
 func psCRMBlock(tier int) []string {
-	base := []string{"contact_management", "lead_management", "basic_campaigns", "shortlinks", "profile_pages"}
+	base := []string{"contact_management", "crm_birthdays", "lead_management", "basic_campaigns", "shortlinks", "profile_pages"}
 	if tier >= 2 {
 		base = append(base,
 			"unlimited_campaigns", "landing_pages", "email_sequences", "ai_chat_agent",

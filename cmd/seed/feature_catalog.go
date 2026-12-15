@@ -371,6 +371,8 @@ var featureCatalog = mergeSharedCodes(func() []catalogEntry {
 
 		// ─── MarketFlow (CRM & Marketing) ─────────────────────────────────────
 		feat("contact_management", marketflow, "CRM", "CRM Contact Management"),
+		// Birthdays on contacts (owner, 2026-12-15): granted with contact_management on every plan.
+		feat("crm_birthdays", marketflow, "CRM", "Contact Birthdays"),
 		feat("lead_management", marketflow, "CRM", "Lead Management"),
 		feat("deal_pipeline", marketflow, "CRM", "Sales Deal Pipeline"),
 		feat("lead_scoring", marketflow, "CRM", "AI Lead Scoring"),
@@ -583,6 +585,15 @@ var featureCatalog = mergeSharedCodes(func() []catalogEntry {
 		feat("premium_support", platform, "Platform & API", "Premium Support (SLA)"),
 		feat("sms_notifications", platform, "Platform & API", "SMS Notifications"),
 		feat("push_notifications", platform, "Platform & API", "Push Notifications"),
+		// Messaging behaviours every business has (owner, 2026-12-15), on every plan through
+		// universalFeatures: birthday greetings from notifications, the monthly WhatsApp inbox
+		// archive, and WhatsApp credit auto-convert (switched by credits.whatsapp_auto_convert).
+		feat("birthday_greetings", platform, "Platform & API", "Birthday Greetings (email and WhatsApp)").
+			described("Sends each contact a birthday greeting by email and WhatsApp on the day."),
+		feat("whatsapp_inbox_archive", platform, "Platform & API", "Monthly WhatsApp Inbox Archive").
+			described("Each month's WhatsApp conversations are emailed to the business as an archive."),
+		feat("whatsapp_credit_auto_convert", platform, "Platform & API", "WhatsApp Credit Auto-Convert").
+			described("When one kind of WhatsApp credit runs out, the shortfall is moved from your fullest other kind at its price, so the message still goes out."),
 		lim("max_users", platform, "Limits", "Users", ""),
 		meteredLim("api_calls_per_month", platform, "Limits", "API Calls", "/ month", ""),
 

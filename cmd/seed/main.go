@@ -297,7 +297,9 @@ type featureDef struct {
 // custom_branding represents the tenant branding tab in auth-ui (logo, primary
 // color, font) which syncs to all downstream services via Redis — available
 // to all tenants regardless of plan level.
-var universalFeatures = []string{"custom_branding"}
+// The messaging behaviours (birthday greetings, the monthly WhatsApp inbox archive and WhatsApp
+// credit auto-convert) are on every plan too (owner, 2026-12-15).
+var universalFeatures = []string{"custom_branding", "birthday_greetings", "whatsapp_inbox_archive", "whatsapp_credit_auto_convert"}
 
 func seedPlanFeatures(ctx context.Context, tx *ent.Tx, planID uuid.UUID, featureCodes []string) error {
 	// Merge universal features (deduplicated) then convert to featureDefs

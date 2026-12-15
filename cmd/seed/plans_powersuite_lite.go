@@ -35,7 +35,7 @@ func psLiteCore() []string {
 		// Cross-cutting notifications and analytics (no one service).
 		"sms_notifications", "push_notifications", "basic_analytics",
 		// CRM: customer records only, so the business can manage its customers.
-		"contact_management",
+		"contact_management", "crm_birthdays",
 	}
 }
 
