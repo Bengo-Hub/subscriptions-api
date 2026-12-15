@@ -381,7 +381,6 @@ At next renewal cycle:
 | `logistics.delivery.created` | deliveries | logistics |
 | `logistics.fleet.member_invited` | riders | logistics |
 | `logistics.task.eta_updated` | tracking_requests | logistics |
-| `truload.shipment.created` | deliveries | truload |
 | `auth.user.created` (role-aware) | staff / admins / riders | auth |
 | `auth.outlet.created` | outlets | auth |
 | `notifications.email.sent` | emails_sent | notifications |
@@ -390,6 +389,8 @@ At next renewal cycle:
 **SMS, WhatsApp and push**: SMS and WhatsApp are not metered by usage events. Each send is charged against
 the credits ledger (bundles, plan allowance, KES 1 overage) through the S2S consume call, see
 [messaging-credits.md](messaging-credits.md). Push is free and not metered.
+
+**TruLoad weighings** (2026-12-15): TruLoad reports each weighing to `POST /api/v1/usage` itself and publishes no usage event, so I dropped the unused `truload.shipment.created` subscription.
 
 **POS sales versus orders** (2026-11-12): I count a finalized POS sale once, as a transaction only, so `max_orders_per_month` now meters online ordering alone; I dropped `pos.transaction.created`, which pos-api never published and which would have counted each sale twice.
 

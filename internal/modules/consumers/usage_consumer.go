@@ -67,7 +67,7 @@ var usageSubjectMappings = map[string]usageEventMapping{
 	"logistics.task.completed":       {metric: "deliveries", service: "logistics"},
 	"logistics.fleet.member_invited": {metric: "riders", service: "logistics"},
 	"logistics.task.eta_updated":     {metric: "tracking_requests", service: "logistics"},
-	"truload.shipment.created":       {metric: "deliveries", service: "truload"},
+	// TruLoad publishes no usage events: it reports weighings to POST /api/v1/usage itself.
 
 	// ── Auth / Staff ──────────────────────────────────────────────────────────
 	// Role-aware: roles[] array inspected to route to correct metric bucket
