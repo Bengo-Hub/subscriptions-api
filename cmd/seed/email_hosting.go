@@ -79,14 +79,15 @@ func seedEmailPlans(ctx context.Context, tx *ent.Tx) error {
 		features      map[string]any
 	}
 
-	// Pricing/feature model re-benchmarked 2026-08-19 against Zoho Mail's real,
-	// current *non-WorkDrive* tiers (Mail Lite $1.00/user/mo, Mail Premium
-	// $4.00/user/mo — verified live; Zoho's WorkDrive-bundled "Workplace"
-	// tiers are a different, out-of-scope product family per the user's own
-	// explicit instruction: price below Zoho's pure-mail tiers since we don't
-	// offer WorkDrive/Writer/Sheet/Show/Cliq/Meeting yet). KES figures use
-	// this repo's existing ~130 KES/USD approximation (see the original
-	// 150≈$1.15 comment this replaces).
+	// Prices reviewed 2026-12-15 against what Kenyan businesses are offered (Find, Flip, Fix section in
+	// .claude/plans/codevertex-mail-market-ready-2026-11-30.md). Per mailbox per year, before tax: Zoho
+	// Mail Lite 5 GB KES 1,080 and 10 GB KES 1,350, Zoho Workplace Standard 30 GB KES 3,240, Zoho Mail
+	// Premium 50 GB KES 4,320, Truehost 3 GB KES 672, HostAfrica 10 GB KES 1,542 (half-price offer).
+	// Each tier sits below the nearest Zoho tier for the same or more storage, except that Standard is
+	// slightly above Zoho 10 GB and gives 15 GB. Yearly is 20% off twelve months.
+	//
+	// Vacation replies, calendar and contacts work for every mailbox in mail-ui and over
+	// CalDAV/CardDAV, so every plan lists them.
 	//
 	// Feature flags below are modeled on Zoho Mail Lite/Premium's real
 	// published feature list (custom domain, Calendar, Directory/Contacts,
@@ -111,20 +112,20 @@ func seedEmailPlans(ctx context.Context, tx *ent.Tx) error {
 			id:             uuid.NewSHA1(uuid.NameSpaceOID, []byte("email_plan:EMAIL_LITE")),
 			code:           "EMAIL_LITE",
 			name:           "Lite",
-			description:    "Essential email hosting for individuals and small teams — custom domain, calendar, contacts, mobile access.",
-			monthly:        120, // ~$0.92/mo — below Zoho Mail Lite's $1.00/mo
-			yearly:         1152, // 20% off annual, matching Zoho's own annual discount rate
-			storageGB:      2,
-			maxAliases:     5,
+			description:    "Email on your own domain for one person or a small team, with calendar, contacts, auto-reply and phone access.",
+			monthly:        90,
+			yearly:         864, // KES 72 a month
+			storageGB:      5,
+			maxAliases:     10,
 			maxEmailSizeMB: 25,
 			sortOrder:      1,
 			features: map[string]any{
 				"custom_domain":            true,
 				"mfa_identity_management": true, // provided by platform SSO, not Stalwart-enforced per-plan
 				"forwarding":               true,
-				"autoresponder":            false,
-				"calendar":                 false,
-				"contacts":                 false,
+				"autoresponder":            true,
+				"calendar":                 true,
+				"contacts":                 true,
 				"shared_mailboxes":         false,
 				"custom_sieve_filters":     false,
 				"migration_assistance":     false,
@@ -142,11 +143,11 @@ func seedEmailPlans(ctx context.Context, tx *ent.Tx) error {
 			id:             uuid.NewSHA1(uuid.NameSpaceOID, []byte("email_plan:EMAIL_STANDARD")),
 			code:           "EMAIL_STANDARD",
 			name:           "Standard",
-			description:    "Full-featured email with calendar, contacts, migration assistance, and custom filters for growing teams.",
-			monthly:        280, // ~$2.15/mo — deliberately between Zoho's Lite/Premium; Zoho has no direct equivalent mid-tier
-			yearly:         2688,
-			storageGB:      5,
-			maxAliases:     20,
+			description:    "More storage and aliases for growing teams, with custom filters and help moving your old mail.",
+			monthly:        150,
+			yearly:         1440, // KES 120 a month
+			storageGB:      15,
+			maxAliases:     30,
 			maxEmailSizeMB: 50,
 			sortOrder:      2,
 			features: map[string]any{
@@ -173,10 +174,10 @@ func seedEmailPlans(ctx context.Context, tx *ent.Tx) error {
 			id:             uuid.NewSHA1(uuid.NameSpaceOID, []byte("email_plan:EMAIL_PROFESSIONAL")),
 			code:           "EMAIL_PROFESSIONAL",
 			name:           "Professional",
-			description:    "Unlimited aliases, shared mailboxes, and priority support for larger organizations — Zoho Premium feature parity minus WorkDrive.",
-			monthly:        420, // ~$3.23/mo — below Zoho Mail Premium's $4.00/mo (we don't yet offer WorkDrive/S-MIME/retention)
-			yearly:         4032,
-			storageGB:      15,
+			description:    "The most storage, unlimited aliases, shared mailboxes and priority support for larger organisations.",
+			monthly:        320,
+			yearly:         3072, // KES 256 a month
+			storageGB:      30,
 			maxAliases:     -1, // unlimited
 			maxEmailSizeMB: 100,
 			sortOrder:      3,
@@ -190,7 +191,7 @@ func seedEmailPlans(ctx context.Context, tx *ent.Tx) error {
 				"shared_mailboxes":         true,
 				"custom_sieve_filters":     true,
 				"migration_assistance":     true,
-				"smime_encryption":         false, // ROADMAP — see file header; priced below Zoho Premium partly because this is unbuilt
+				"smime_encryption":         false, // ROADMAP — see file header
 				"email_retention_archival": false, // ROADMAP — see file header
 				"priority_support":         true,
 				"admin_delegation":         true,
