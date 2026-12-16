@@ -298,8 +298,8 @@ type featureDef struct {
 // color, font) which syncs to all downstream services via Redis — available
 // to all tenants regardless of plan level.
 // The messaging behaviours (birthday greetings and WhatsApp credit auto-convert) are on every plan
-// too (owner, 2026-12-15). whatsapp_inbox_archive joins them once the archive is switched on in
-// notifications-api (whatsapp.inbox_archive.enabled, off until its Terms clause is published).
+// too (owner, 2026-12-15). whatsapp_inbox_archive (the backup to the business's Google Drive)
+// joins them once a first backup has worked.
 var universalFeatures = []string{"custom_branding", "birthday_greetings", "whatsapp_credit_auto_convert"}
 
 func seedPlanFeatures(ctx context.Context, tx *ent.Tx, planID uuid.UUID, featureCodes []string) error {

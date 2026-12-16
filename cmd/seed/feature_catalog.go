@@ -587,12 +587,12 @@ var featureCatalog = mergeSharedCodes(func() []catalogEntry {
 		feat("push_notifications", platform, "Platform & API", "Push Notifications"),
 		// Messaging behaviours every business has (owner, 2026-12-15), on every plan through
 		// universalFeatures: birthday greetings from notifications and WhatsApp credit auto-convert
-		// (switched by credits.whatsapp_auto_convert). The monthly WhatsApp inbox archive is in the
-		// catalog but on no plan until it is switched on in notifications-api.
+		// (switched by credits.whatsapp_auto_convert). The WhatsApp inbox backup to Google Drive is
+		// in the catalog but on no plan until a first backup has worked.
 		feat("birthday_greetings", platform, "Platform & API", "Birthday Greetings (email and WhatsApp)").
 			described("Sends each contact a birthday greeting by email and WhatsApp on the day."),
-		feat("whatsapp_inbox_archive", platform, "Platform & API", "Monthly WhatsApp Inbox Archive").
-			described("Each month's WhatsApp conversations are emailed to the business as an archive."),
+		feat("whatsapp_inbox_archive", platform, "Platform & API", "WhatsApp Inbox Backup to Google Drive").
+			described("Each finished month's WhatsApp conversations are saved to the business's own Google Drive."),
 		feat("whatsapp_credit_auto_convert", platform, "Platform & API", "WhatsApp Credit Auto-Convert").
 			described("When one kind of WhatsApp credit runs out, the shortfall is moved from your fullest other kind at its price, so the message still goes out."),
 		lim("max_users", platform, "Limits", "Users", ""),
