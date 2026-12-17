@@ -83,8 +83,8 @@ func seedEmailPlans(ctx context.Context, tx *ent.Tx) error {
 	// .claude/plans/codevertex-mail-market-ready-2026-11-30.md). Per mailbox per year, before tax: Zoho
 	// Mail Lite 5 GB KES 1,080 and 10 GB KES 1,350, Zoho Workplace Standard 30 GB KES 3,240, Zoho Mail
 	// Premium 50 GB KES 4,320, Truehost 3 GB KES 672, HostAfrica 10 GB KES 1,542 (half-price offer).
-	// Each tier sits below the nearest Zoho tier for the same or more storage, except that Standard is
-	// slightly above Zoho 10 GB and gives 15 GB. Yearly is 20% off twelve months.
+	// Raised by the owner on 2026-12-17 so the lowest plan starts at KES 120 a month for 5 GB. Paid
+	// yearly, Lite (1,152) is now slightly above Zoho's 5 GB plan. Yearly is 20% off twelve months.
 	//
 	// Vacation replies, calendar and contacts work for every mailbox in mail-ui and over
 	// CalDAV/CardDAV, so every plan lists them.
@@ -113,8 +113,8 @@ func seedEmailPlans(ctx context.Context, tx *ent.Tx) error {
 			code:           "EMAIL_LITE",
 			name:           "Lite",
 			description:    "Email on your own domain for one person or a small team, with calendar, contacts, auto-reply and phone access.",
-			monthly:        90,
-			yearly:         864, // KES 72 a month
+			monthly:        120,
+			yearly:         1152, // KES 96 a month
 			storageGB:      5,
 			maxAliases:     10,
 			maxEmailSizeMB: 25,
@@ -144,8 +144,8 @@ func seedEmailPlans(ctx context.Context, tx *ent.Tx) error {
 			code:           "EMAIL_STANDARD",
 			name:           "Standard",
 			description:    "More storage and aliases for growing teams, with custom filters and help moving your old mail.",
-			monthly:        150,
-			yearly:         1440, // KES 120 a month
+			monthly:        200,
+			yearly:         1920, // KES 160 a month
 			storageGB:      15,
 			maxAliases:     30,
 			maxEmailSizeMB: 50,
@@ -175,8 +175,8 @@ func seedEmailPlans(ctx context.Context, tx *ent.Tx) error {
 			code:           "EMAIL_PROFESSIONAL",
 			name:           "Professional",
 			description:    "The most storage, unlimited aliases, shared mailboxes and priority support for larger organisations.",
-			monthly:        320,
-			yearly:         3072, // KES 256 a month
+			monthly:        420,
+			yearly:         4032, // KES 336 a month
 			storageGB:      30,
 			maxAliases:     -1, // unlimited
 			maxEmailSizeMB: 100,
