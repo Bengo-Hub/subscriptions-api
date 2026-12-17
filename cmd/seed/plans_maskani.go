@@ -17,8 +17,8 @@ import (
 // Source: Maskani SRDD 25.3 (private docs repo, shaba-village-proposal). Four monthly tiers
 // measured by units under management. Each tier includes the Maskani licence plus the ERP and
 // treasury subscription at the same tier, so features are the union of the maskani module
-// switches, erpFeatures(tier) and a treasury block; limits are erpLimits(tier) (employees and
-// staff users match the SRDD table exactly) plus max_units. Owners, occupants, guards and vendor
+// switches, erpFeatures(tier) and a treasury block; limits are erpLimits(tier) (employees match the
+// SRDD table exactly) with Maskani's own max_units and max_users. Owners, occupants, guards and vendor
 // supervisors are portal users and never count as staff users.
 //
 // Tier differences come from the reused ERP set: Growth adds budgeting, approval workflows, asset
@@ -76,11 +76,14 @@ func maskaniTierFeatures(tier int) []string {
 
 func maskaniTierLimits(tier int) map[string]any {
 	units := map[int]int{1: 150, 2: 400, 3: 1000}
+	// Staff users are Maskani's own cap (SRDD 25.3): ERP plans allow one login per employee.
+	users := map[int]int{1: 10, 2: 30, 3: 100}
 	maxUnits, ok := units[tier]
+	maxUsers := users[tier]
 	if !ok {
-		maxUnits = -1
+		maxUnits, maxUsers = -1, -1
 	}
-	return mergeLimits(erpLimits(tier), map[string]any{"max_units": maxUnits})
+	return mergeLimits(erpLimits(tier), map[string]any{"max_units": maxUnits, "max_users": maxUsers})
 }
 
 type maskaniTier struct {

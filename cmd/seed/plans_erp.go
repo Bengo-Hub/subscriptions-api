@@ -51,18 +51,26 @@ func erpFeatures(tier int) []string {
 }
 
 // erpLimits is the single source of truth for the ERP MODULE tier_limits at tier N.
-// employees / users / departments / payroll runs improve every tier; T4 = unlimited.
+// employees / departments / payroll runs improve every tier; T4 = unlimited.
+//
+// max_users always equals max_employees (owner, 17 December 2026): every employee has their own
+// login, so a lower user limit made no sense. Anything that enforces or bills these must count
+// employees active on payroll, let each paid extra employee have a login too, and leave out
+// platform users (Codevertex staff who are members of the tenant).
 func erpLimits(tier int) map[string]any {
+	var l map[string]any
 	switch tier {
 	case 1:
-		return map[string]any{"max_employees": 25, "max_users": 10, "max_departments": 3, "max_payroll_runs_per_month": 2}
+		l = map[string]any{"max_employees": 25, "max_departments": 3, "max_payroll_runs_per_month": 2}
 	case 2:
-		return map[string]any{"max_employees": 75, "max_users": 30, "max_departments": 10, "max_payroll_runs_per_month": 6}
+		l = map[string]any{"max_employees": 75, "max_departments": 10, "max_payroll_runs_per_month": 6}
 	case 3:
-		return map[string]any{"max_employees": 200, "max_users": 100, "max_departments": -1, "max_payroll_runs_per_month": -1}
+		l = map[string]any{"max_employees": 200, "max_departments": -1, "max_payroll_runs_per_month": -1}
 	default: // tier 4 — Enterprise, unlimited
-		return map[string]any{"max_employees": -1, "max_users": -1, "max_departments": -1, "max_payroll_runs_per_month": -1}
+		l = map[string]any{"max_employees": -1, "max_departments": -1, "max_payroll_runs_per_month": -1}
 	}
+	l["max_users"] = l["max_employees"]
+	return l
 }
 
 // psTier is the PowerSuite coverage an ERP tier includes: every ERP tier includes at least
