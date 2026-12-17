@@ -299,6 +299,7 @@ func New(ctx context.Context) (*App, error) {
 		WithPublicTreasuryURLs(cfg.Services.TreasuryUI, cfg.Services.TreasuryPublicAPI)
 	platformHandler := handlers.NewPlatformHandler(log, ormClient, featureHandler)
 	platformHandler.WithSubscriptionService(subscriptionSvc)
+	platformHandler.WithTenantSyncer(tenantSyncer)
 
 	// Tenant self-service app activation (distinct from platformHandler's admin-only
 	// product endpoints — see product_activation.go doc comment).

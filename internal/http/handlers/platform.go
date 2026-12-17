@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -29,6 +30,7 @@ import (
 	"github.com/bengobox/subscription-service/internal/ent/tenantsubscription"
 	"github.com/bengobox/subscription-service/internal/modules/billing"
 	"github.com/bengobox/subscription-service/internal/modules/subscriptions"
+	"github.com/bengobox/subscription-service/internal/modules/tenant"
 )
 
 // PlatformHandler handles platform admin endpoints.
@@ -38,6 +40,7 @@ type PlatformHandler struct {
 	featureHandler *FeatureHandler
 	invoiceSvc     *billing.InvoiceService
 	subSvc         *subscriptions.Service
+	tenantSyncer   *tenant.Syncer
 }
 
 // NewPlatformHandler creates a new platform handler.
@@ -58,6 +61,12 @@ func (h *PlatformHandler) WithInvoiceService(svc *billing.InvoiceService) {
 // the demo/platform tenant exemption (those tenants must never own a subscription).
 func (h *PlatformHandler) WithSubscriptionService(svc *subscriptions.Service) {
 	h.subSvc = svc
+}
+
+// WithTenantSyncer wires the auth-api tenant sync so a plan can be assigned to a tenant that
+// has never used this service.
+func (h *PlatformHandler) WithTenantSyncer(s *tenant.Syncer) {
+	h.tenantSyncer = s
 }
 
 // GetPlatformStats godoc
@@ -519,6 +528,19 @@ func (h *PlatformHandler) AssignPlanToTenant(w http.ResponseWriter, r *http.Requ
 		}
 		sub = updated
 	} else {
+		// The subscription needs the tenant's local row, which a tenant that has never used this
+		// service does not have yet.
+		if h.tenantSyncer != nil {
+			if err := h.tenantSyncer.EnsureTenantByID(ctx, tenantID); err != nil {
+				if errors.Is(err, tenant.ErrTenantUnknown) {
+					writeJSON(w, http.StatusNotFound, map[string]string{"error": "tenant not found"})
+					return
+				}
+				h.log.Error("assign plan: tenant not synced from auth", zap.String("tenant_id", tenantID.String()), zap.Error(err))
+				writeJSON(w, http.StatusBadGateway, map[string]string{"error": "could not load the tenant from auth, try again"})
+				return
+			}
+		}
 		// Create new subscription
 		created, err := h.client.TenantSubscription.Create().
 			SetTenantID(tenantID).
