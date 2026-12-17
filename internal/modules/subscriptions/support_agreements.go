@@ -37,6 +37,11 @@ const (
 	CollectionPersonal = "personal"
 )
 
+// MetaFirstPeriodIncluded on a SUPPORT_* plan says the license price already holds the first
+// period. The standard agreement then counts that period as settled and bills each later one in
+// advance, so the first charge falls due on the first anniversary and covers the year ahead.
+const MetaFirstPeriodIncluded = "first_period_included"
+
 // IsPersonalAgreement reports an agreement collected personally (off the company's books).
 func IsPersonalAgreement(meta map[string]any) bool {
 	v, _ := meta[MetaCollection].(string)
@@ -199,6 +204,11 @@ func (s *Service) EnsureStandardSupportAgreements(ctx context.Context, now time.
 		// (cycle n covers anchor+(n-1)y to anchor+ny), so the agreement continues after them.
 		anchor := sub.CreatedAt.UTC()
 		cycleCount := PeriodIndexAt(anchor, now, annual)
+		timing := supportagreement.BillingTimingARREARS
+		if included, _ := plan.Metadata[MetaFirstPeriodIncluded].(bool); included {
+			timing = supportagreement.BillingTimingADVANCE
+			cycleCount = max(cycleCount, 1)
+		}
 		for _, c := range sub.Edges.SupportFeeCycles {
 			if c.CycleNumber > cycleCount {
 				cycleCount = c.CycleNumber
@@ -217,7 +227,7 @@ func (s *Service) EnsureStandardSupportAgreements(ctx context.Context, now time.
 				SetIntervalCount(12).
 				SetIntervalUnit(supportagreement.IntervalUnitMONTH).
 				SetCurrency(currencyOr(plan.Currency)).
-				SetBillingTiming(supportagreement.BillingTimingARREARS).
+				SetBillingTiming(timing).
 				SetStartsAt(anchor).
 				SetNextPeriodStart(next).
 				SetCycleCount(cycleCount).

@@ -1102,3 +1102,11 @@ MARKETFLOW_STARTER's features and limits, built from the MarketFlow seed so they
 token then carries `marketflow` for those tenants without buying anything. The standalone
 Ordering, Inventory and single-POS plans and the ordering bundle are gone from the seed; a seed test
 checks every feature they granted is in a PowerSuite tier.
+
+### Client websites: first year in the build price (2026-12-17)
+
+`WEBSITE_ONE_TIME` is a website built for one client. `SUPPORT_WEBSITE` is its yearly domain, hosting and support fee, KES 7,000. Both are hidden from the pricing page and assigned by the platform owner (`cmd/seed/plans_website.go`).
+
+The support plan carries the metadata key `first_period_included`. The standard agreement then counts year one as settled and bills in advance: the first charge falls due on the first anniversary of the subscription and covers the year ahead. The invoice goes out 7 days before that date, and the usual reminders follow during the 7 days of grace. Every other support plan still bills in arrears.
+
+The plan opens no product. The tenant has the core services every tenant has (auth, subscriptions, notifications), and gains a service when it buys one, for example MarketFlow.

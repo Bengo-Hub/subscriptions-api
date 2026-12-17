@@ -213,6 +213,11 @@ func runSeed(ctx context.Context, client *ent.Client, cfg *config.Config) (err e
 		return fmt.Errorf("seed library support plans: %w", err)
 	}
 
+	// 2.15c Seed the client website pair (one-time build plus the KES 7,000 yearly fee).
+	if err := seedWebsitePlans(ctx, tx); err != nil {
+		return fmt.Errorf("seed website plans: %w", err)
+	}
+
 	// 2.16 Retire the per-cycle ANNUAL plan rows (*_YEARLY duplicates). Billing period is
 	// now a per-subscription choice (MONTHLY/SEMI_ANNUAL/ANNUAL on one monthly-priced plan;
 	// 6+ months waives the setup fee). Must run after every plan seed above.
