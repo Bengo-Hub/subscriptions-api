@@ -8,7 +8,7 @@ import (
 )
 
 func TestTreasuryPlans(t *testing.T) {
-	wantPrices := map[string]float64{"TREASURY_STARTER": 4000, "TREASURY_GROWTH": 8000, "TREASURY_PROFESSIONAL": 15000}
+	wantPrices := map[string]float64{"TREASURY_LITE": 2500, "TREASURY_STARTER": 4000, "TREASURY_GROWTH": 8000, "TREASURY_PROFESSIONAL": 15000}
 	for _, tier := range treasuryTiers {
 		if tier.monthly != wantPrices[tier.code] {
 			t.Fatalf("%s: price %.0f, want %.0f", tier.code, tier.monthly, wantPrices[tier.code])

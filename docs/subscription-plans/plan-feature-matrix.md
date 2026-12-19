@@ -36,6 +36,17 @@ Chemist.
 | Hospitality | `POWERSUITE_HOSP_` | 1,500 (2.5k) | 2,500 (5k) | 4,000 (10k) | 6,500 (20k) | 8,500 (20k) | 27k / 45k / 90k / 250k / 285k | 5.4k / 9k / 18k / 30k / 45k |
 | Retail (Duka) | `POWERSUITE_DUKA_` | 1,500 (2.5k) | 2,500 (5k) | 4,000 (10k) | 6,500 (20k) | 8,500 (20k) | 27k / 45k / 90k / 250k / 285k | 5.4k / 9k / 18k / 30k / 45k |
 
+**Plus tier added 2026-12-19 (owner):** KES 3,000 a month (onboarding 5,000, waived on 6+ months;
+licence 54,000; support 10,800 a year) between Basic and Professional in both families, plan codes
+`POWERSUITE_{HOSP|DUKA}_PLUS` (also `_ONE_TIME` and `SUPPORT_*_PLUS`). It is for a business that
+outgrew Basic but cannot take Professional. Plus is Basic plus `low_stock_alerts`, `stock_alerts`,
+`bulk_import`, `multi_cashier` and Paystack, with these limits: staff 20, admins 3, cashiers 5
+(hospitality) or 4 (retail), devices 3 or 2, SKUs 3,500, suppliers 25, one branch. Stored
+`tier_order` now runs Lite 1, Basic 2, Plus 3, Professional 4, Gold 5, Enterprise 6. Plus is not
+a builder tier, so every `tier >= 2` rule still means Professional (`plans_powersuite_plus.go`,
+`useCaseSlots`). gram-auto-spares (Duka, paid 3,000 as a custom price on Basic) and sofain-limited
+(Hospitality, blocked at Basic's 10 staff) moved to Plus the same day.
+
 **Enterprise tier added 2026-12-09 (owner):** no plan with ERP features costs under 8,000, so ERP
 (payroll, HR, leave) and Projects moved from Gold to the new Enterprise tier. Gold keeps the shop
 floor, full books, bank reconciliation and budgets (`treasury_budgets`) for up to 10 branches and
@@ -224,10 +235,13 @@ the token's `active_service_tags` open treasury only (`plans_treasury_test.go` c
 
 | Plan | KES / month | Users | Wallets | Adds |
 |---|---|---|---|---|
+| `TREASURY_LITE` (2026-12-19) | 2,500 | 2 | 1 | Basic books and payment gateways: M-Pesa and card collection, 20 payment links, quotations, invoices, customers and vendors, AR and AP, tax codes, KRA eTIMS. No ledger module, credit notes or approvals. For a business like The Nook's booking site. |
 | `TREASURY_STARTER` | 4,000 | 3 | 3 | M-Pesa and card collection, payment links, quotations, invoices and credit notes, customer and vendor ledgers, AR and AP, double-entry ledger, tax codes, KRA eTIMS, treasury approvals, smart tax advisor |
 | `TREASURY_GROWTH` | 8,000 | 10 | Unlimited | Escrow wallets, bulk and scheduled payouts (1,000 rows a run), payment and journal vouchers, full reconciliation, audit trail, cash forecasting, BI reports, treasury budgets (`treasury_budgets`) |
 | `TREASURY_PROFESSIONAL` | 15,000 | 25 | Unlimited | Multiple currencies (5), equity and royalty payouts, API access, webhooks, custom integrations |
 
+- Every treasury tier includes MarketFlow Starter (contacts, leads, birthdays) since 2026-11-27.
+  Stored `tier_order` is Lite 1, Starter 2, Growth 3, Professional 4.
 - 14-day free trial like every family. A longer try-out agreed with one client (Hadia's 60 days)
   is set on that tenant's subscription (`trial_ends_at`), not on the plan.
 - Treasury budgets open with ERP `budgeting` or `treasury_budgets` (treasury-api
@@ -238,6 +252,24 @@ the token's `active_service_tags` open treasury only (`plans_treasury_test.go` c
   item.
 - treasury-api reads a limit of 0 as unlimited, so a tier never sets 0 to mean none; Starter
   omits `max_bulk_payout_rows` and lacks `bulk_payouts`.
+
+## Dedicated Platform plans (private, added 2026-12-19)
+
+`cmd/seed/plans_dedicated.go`, service tag `treasury`, `is_public=false`, no setup fee (the build is
+charged by contract), no plan trial. For a platform I build for one client on Codevertex, such as
+Hadia. Each tier holds every feature of the treasury tier it maps to plus `priority_support` and
+`audit_trail` (`premium_support` from Scale). The platform owner assigns the plan; a price agreed
+in the client's contract goes on the subscription as `custom_base_price`.
+
+| Plan | KES / month | Staff users | Includes |
+|---|---|---|---|
+| `DEDICATED_ESSENTIAL` | 6,000 | 5 | Treasury Starter |
+| `DEDICATED_GROWTH` | 10,000 | 15 | Treasury Growth (escrow, bulk payouts) |
+| `DEDICATED_SCALE` | 18,000 | 30 | Treasury Professional, premium support |
+| `DEDICATED_ENTERPRISE` | 30,000 | Unlimited | Scale with unlimited staff and currencies |
+
+Hadia moved from `TREASURY_GROWTH` to `DEDICATED_GROWTH` with a custom price of 8,000 (its MSA
+price), keeping its trial to 2027-01-28.
 
 ## Kept as-is (per spec notes)
 

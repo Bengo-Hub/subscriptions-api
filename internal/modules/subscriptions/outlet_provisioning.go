@@ -9,9 +9,17 @@ import (
 	"go.uber.org/zap"
 )
 
-// powerSuiteTierCodes maps a plan's numeric tier_order to its PowerSuite plan-code segment.
-// Mirrors subscriptions-api's own cmd/seed/plans_powersuite_usecase.go useCaseTierCodes.
-var powerSuiteTierCodes = map[int]string{1: "BASIC", 2: "PRO", 3: "GOLD"}
+// powerSuiteTierSegment is the tier segment of a PowerSuite plan code: POWERSUITE_DUKA_PLUS and
+// POWERSUITE_DUKA_PLUS_ONE_TIME both give "PLUS". It reads the code, not tier_order: the stored
+// order moves whenever a tier is added (Lite on 2026-12-09, Plus on 2026-12-19), and a map of
+// orders went stale both times.
+func powerSuiteTierSegment(planCode string) string {
+	parts := strings.Split(strings.TrimSuffix(planCode, "_ONE_TIME"), "_")
+	if len(parts) < 3 || parts[0] != "POWERSUITE" {
+		return ""
+	}
+	return strings.Join(parts[2:], "_")
+}
 
 // useCaseToPowerSuiteFamily maps an outlet's use_case (auth-api's usecase.KnownUseCases) to the
 // PowerSuite plan-family segment it needs. Mirrors pos-api's own use-case→feature-group gates
@@ -113,8 +121,8 @@ func (s *Service) MaybeProvisionUseCaseFamily(ctx context.Context, tenantID uuid
 		}
 	}
 
-	tierCode, ok := powerSuiteTierCodes[best.tierOrder]
-	if !ok {
+	tierCode := powerSuiteTierSegment(best.code)
+	if tierCode == "" {
 		s.log.Warn("skipping use-case family auto-provision: unrecognized tier order on reference plan",
 			zap.String("tenant_id", tenantID.String()), zap.String("reference_plan", best.code), zap.Int("tier_order", best.tierOrder))
 		return nil

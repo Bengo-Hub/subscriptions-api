@@ -526,8 +526,14 @@ func prepayFreeMonthsRule() []map[string]any {
 	return []map[string]any{{"type": "PREPAY_FREE_MONTHS", "min_months": 12, "free_months": 2}}
 }
 
-// useCaseTierOrder is the stored tier_order of a logical tier: Lite 1, Basic 2, Pro 3, Gold 4.
-func useCaseTierOrder(tier int) int { return tier + 1 }
+// useCaseTierOrder is the stored tier_order of a logical tier: Lite 1, Basic 2, Pro 4, Gold 5,
+// Enterprise 6. Plus (plans_powersuite_plus.go) takes 3 between Basic and Pro.
+func useCaseTierOrder(tier int) int {
+	if tier <= basicTier {
+		return tier + 1
+	}
+	return tier + 2
+}
 
 // useCasePlanMetadata is the metadata of a monthly PowerSuite row: Lite carries its shorter
 // setup-fee waiver.
@@ -542,15 +548,12 @@ func useCasePlanMetadata(tier int) map[string]any {
 func seedUseCasePowerSuitePlans(ctx context.Context, tx *ent.Tx) error {
 	now := time.Now()
 	for _, fam := range useCaseFamilies {
-		for t := 0; t < useCaseTierCount; t++ {
-			tier := t // logical tier: 0 Lite … 3 Gold
-			id := uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("pos:%s:%s", fam.key, legacyTierNamespace[t])))
-			planCode := fmt.Sprintf("POWERSUITE_%s_%s", fam.code, useCaseTierCodes[t])
-			name := fmt.Sprintf("PowerSuite %s %s", fam.label, useCaseTierNames[t])
-			desc := fmt.Sprintf("PowerSuite %s %s: %s for %s businesses.", fam.label, useCaseTierNames[t], suiteServicesText(tier), fam.label)
-			feats := fam.features(tier)
-			limits := useCaseSuiteLimits(fam.key, tier)
-			meta := useCasePlanMetadata(tier)
+		for _, s := range useCaseSlots(fam) {
+			id := uuid.NewSHA1(uuid.NameSpaceOID, []byte(fmt.Sprintf("pos:%s:%s", fam.key, s.namespace)))
+			planCode := fmt.Sprintf("POWERSUITE_%s_%s", fam.code, s.code)
+			name := fmt.Sprintf("PowerSuite %s %s", fam.label, s.name)
+			desc := fmt.Sprintf("PowerSuite %s %s: %s for %s businesses.", fam.label, s.name, suiteServicesText(s.builderTier), fam.label)
+			feats, limits, meta := s.features, s.limits, s.metadata
 
 			existing, err := tx.SubscriptionPlan.Get(ctx, id)
 			if err != nil && !ent.IsNotFound(err) {
@@ -560,18 +563,18 @@ func seedUseCasePowerSuitePlans(ctx context.Context, tx *ent.Tx) error {
 				_, err = tx.SubscriptionPlan.UpdateOneID(id).
 					SetPlanCode(planCode).SetName(name).SetDescription(desc).
 					SetBillingCycle("MONTHLY").SetPlanType(subscriptionplan.PlanTypeTIERED).
-					SetBasePrice(fam.monthly[t]).SetSetupFee(fam.setupFees[t]).SetCurrency("KES").
+					SetBasePrice(s.monthly).SetSetupFee(s.setupFee).SetCurrency("KES").
 					SetIsActive(true).SetIsPublic(true).
-					SetTierOrder(useCaseTierOrder(tier)).SetFreeTrialDays(14).
+					SetTierOrder(s.tierOrder).SetFreeTrialDays(14).
 					SetMetadata(meta).SetDiscountRules(prepayFreeMonthsRule()).
 					SetTierLimitsJSON(limits).SetServiceTag("pos").SetUseCase(fam.useCase).SetUpdatedAt(now).Save(ctx)
 			} else {
 				_, err = tx.SubscriptionPlan.Create().
 					SetID(id).SetPlanCode(planCode).SetName(name).SetDescription(desc).
 					SetBillingCycle("MONTHLY").SetPlanType(subscriptionplan.PlanTypeTIERED).
-					SetBasePrice(fam.monthly[t]).SetSetupFee(fam.setupFees[t]).SetCurrency("KES").
+					SetBasePrice(s.monthly).SetSetupFee(s.setupFee).SetCurrency("KES").
 					SetIsActive(true).SetIsPublic(true).
-					SetTierOrder(useCaseTierOrder(tier)).SetFreeTrialDays(14).
+					SetTierOrder(s.tierOrder).SetFreeTrialDays(14).
 					SetMetadata(meta).SetDiscountRules(prepayFreeMonthsRule()).
 					SetTierLimitsJSON(limits).SetServiceTag("pos").SetUseCase(fam.useCase).
 					SetCreatedAt(now).SetUpdatedAt(now).Save(ctx)
@@ -582,7 +585,7 @@ func seedUseCasePowerSuitePlans(ctx context.Context, tx *ent.Tx) error {
 			if err := seedPlanFeatures(ctx, tx, id, feats); err != nil {
 				return fmt.Errorf("seed features for %s: %w", planCode, err)
 			}
-			log.Printf("  use-case powersuite plan: %s (MONTHLY, KES %.0f + %.0f setup)", name, fam.monthly[t], fam.setupFees[t])
+			log.Printf("  use-case powersuite plan: %s (MONTHLY, KES %.0f + %.0f setup)", name, s.monthly, s.setupFee)
 		}
 	}
 	return nil

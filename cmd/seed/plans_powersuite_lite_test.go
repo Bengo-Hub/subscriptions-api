@@ -119,8 +119,8 @@ func TestPowerSuitePricing(t *testing.T) {
 			t.Error("the Dawa family was deleted on 2026-12-09")
 		}
 	}
-	if useCaseTierOrder(liteTier) != 1 || useCaseTierOrder(3) != 4 {
-		t.Error("tier_order must run Lite 1 to Gold 4 (the column must be positive)")
+	if useCaseTierOrder(liteTier) != 1 || useCaseTierOrder(basicTier) != 2 || useCaseTierOrder(2) != 4 || useCaseTierOrder(goldTier) != 5 {
+		t.Error("tier_order must run Lite 1, Basic 2, (Plus 3), Pro 4, Gold 5 (the column must be positive)")
 	}
 	if useCasePlanMetadata(liteTier)["setup_fee_waiver_min_months"] != liteSetupFeeWaiverMonths {
 		t.Error("Lite must waive its onboarding fee on 3 months")

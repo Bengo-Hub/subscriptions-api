@@ -18,17 +18,26 @@ import (
 // POS, inventory, ordering or ERP: a gift registry (Hadia) or a property platform that bills
 // through treasury (Maskani). SSO and notifications come with every subscription and are never
 // sold separately. Prices set 2026-11-06: Starter KES 4,000, Growth KES 8,000, Professional
-// KES 15,000 a month. Not tied to a use case (use_case stays empty), so every tenant sees them.
+// KES 15,000 a month; Lite KES 2,500 added 2026-12-19. Not tied to a use case (use_case stays empty), so every tenant sees them.
 //
 // Escrow (holding customers' money for beneficiaries) starts at Growth, which is the plan Hadia's
 // MSA price maps to. Hadia's longer try-out is set per tenant (trial_ends_at) when the plan is
 // assigned; the plan's own free trial stays 14 days like every other family.
 
-// treasuryPlanFeatures returns the standalone treasury features for a tier (1 to 3).
+// treasuryLiteTier is the builder tier of Treasury Lite (owner, 2026-12-19): KES 2,500 a month for a
+// business that needs basic books and payment gateways only, such as a guest house website taking
+// bookings (The Nook). Starter, Growth and Professional keep builder tiers 1 to 3.
+const treasuryLiteTier = 0
+
+// treasuryPlanFeatures returns the standalone treasury features for a tier (0 Lite to 3).
 func treasuryPlanFeatures(tier int) []string {
-	// Invoicing, the ledger and collections by M-Pesa and card from the first tier: without them
-	// treasury alone is of no use.
-	f := unionFeatures(psTreasuryBlock(2, true), []string{"mpesa_integration", "paystack_integration"})
+	// Invoicing and collections by M-Pesa and card from the first tier: without them treasury alone
+	// is of no use. Lite has the basic books (customers, invoices, quotations, bills, tax and eTIMS);
+	// the accounting module (ledger, credit notes, approvals) starts at Starter.
+	f := unionFeatures(psTreasuryBlock(1, true), []string{"mpesa_integration", "paystack_integration"})
+	if tier >= 1 {
+		f = unionFeatures(f, psTreasuryBlock(2, true))
+	}
 	if tier >= 2 {
 		f = unionFeatures(f, psTreasuryBlock(3, true), []string{"bulk_payouts", "payout_schedules", "treasury_budgets"})
 	}
@@ -47,6 +56,9 @@ func treasuryPlanFeatures(tier int) []string {
 func treasuryPlanLimits(tier int) map[string]any {
 	var own map[string]any
 	switch tier {
+	case treasuryLiteTier:
+		own = map[string]any{"max_users": 2, "max_wallets": 1, "max_payment_links": 20, "max_currencies": 1,
+			"max_transactions_per_month": 1000}
 	case 1:
 		own = map[string]any{"max_users": 3, "max_wallets": 3, "max_payment_links": 50, "max_currencies": 1,
 			"max_transactions_per_month": 2000}
@@ -69,7 +81,10 @@ type treasuryTier struct {
 	desc    string
 }
 
+// The stored tier_order is the builder tier + 1, so Lite is 1 and Professional 4.
 var treasuryTiers = []treasuryTier{
+	{code: "TREASURY_LITE", label: "Treasury Lite", tier: treasuryLiteTier, monthly: 2500,
+		desc: "Basic books and payment gateways: M-Pesa and card collection, payment links, invoices, quotations, customers, bills, tax codes and KRA eTIMS, for up to 2 users."},
 	{code: "TREASURY_STARTER", label: "Treasury Starter", tier: 1, monthly: 4000,
 		desc: "Payments and accounting on their own: M-Pesa and card collection, payment links, invoices and quotations, customer and vendor ledgers, tax codes and KRA eTIMS, for up to 3 users."},
 	{code: "TREASURY_GROWTH", label: "Treasury Growth", tier: 2, monthly: 8000,
@@ -78,7 +93,7 @@ var treasuryTiers = []treasuryTier{
 		desc: "Adds multiple currencies, equity and royalty payouts, API access, webhooks and custom integrations, for up to 25 users."},
 }
 
-// seedTreasuryPlans upserts the three monthly standalone treasury plans.
+// seedTreasuryPlans upserts the four monthly standalone treasury plans.
 func seedTreasuryPlans(ctx context.Context, tx *ent.Tx) error {
 	now := time.Now()
 	for _, t := range treasuryTiers {
@@ -97,7 +112,7 @@ func seedTreasuryPlans(ctx context.Context, tx *ent.Tx) error {
 				SetBillingCycle("MONTHLY").SetPlanType(subscriptionplan.PlanTypeTIERED).
 				SetBasePrice(t.monthly).SetSetupFee(0).SetCurrency("KES").
 				SetIsActive(true).SetIsPublic(true).
-				SetTierOrder(t.tier).SetFreeTrialDays(14).ClearUseCase().
+				SetTierOrder(t.tier + 1).SetFreeTrialDays(14).ClearUseCase().
 				SetTierLimitsJSON(limits).SetServiceTag("treasury").SetMetadata(meta).SetUpdatedAt(now).Save(ctx)
 		} else {
 			_, err = tx.SubscriptionPlan.Create().
@@ -105,7 +120,7 @@ func seedTreasuryPlans(ctx context.Context, tx *ent.Tx) error {
 				SetBillingCycle("MONTHLY").SetPlanType(subscriptionplan.PlanTypeTIERED).
 				SetBasePrice(t.monthly).SetSetupFee(0).SetCurrency("KES").
 				SetIsActive(true).SetIsPublic(true).
-				SetTierOrder(t.tier).SetFreeTrialDays(14).
+				SetTierOrder(t.tier + 1).SetFreeTrialDays(14).
 				SetTierLimitsJSON(limits).SetServiceTag("treasury").SetMetadata(meta).
 				SetCreatedAt(now).SetUpdatedAt(now).Save(ctx)
 		}

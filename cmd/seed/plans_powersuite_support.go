@@ -24,15 +24,13 @@ import (
 func seedUseCasePowerSuiteOneTimePlans(ctx context.Context, tx *ent.Tx) error {
 	now := time.Now()
 	for _, fam := range useCaseFamilies {
-		for t := 0; t < useCaseTierCount; t++ {
-			tier := t // logical tier: 0 Lite … 3 Gold
-			planCode := fmt.Sprintf("POWERSUITE_%s_%s_ONE_TIME", fam.code, useCaseTierCodes[t])
+		for _, s := range useCaseSlots(fam) {
+			planCode := fmt.Sprintf("POWERSUITE_%s_%s_ONE_TIME", fam.code, s.code)
 			id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("plan:"+planCode))
-			name := fmt.Sprintf("PowerSuite %s %s Perpetual License", fam.label, useCaseTierNames[t])
+			name := fmt.Sprintf("PowerSuite %s %s Perpetual License", fam.label, s.name)
 			desc := fmt.Sprintf("One-time buy-outright license for PowerSuite %s %s, onboarding and training included. Year one includes hosting, updates and support; from year two they come with the yearly maintenance plan.",
-				fam.label, useCaseTierNames[t])
-			feats := fam.features(tier)
-			limits := useCaseSuiteLimits(fam.key, tier)
+				fam.label, s.name)
+			feats, limits := s.features, s.limits
 
 			existing, err := tx.SubscriptionPlan.Get(ctx, id)
 			if err != nil && !ent.IsNotFound(err) {
@@ -42,17 +40,17 @@ func seedUseCasePowerSuiteOneTimePlans(ctx context.Context, tx *ent.Tx) error {
 				_, err = tx.SubscriptionPlan.UpdateOneID(id).
 					SetPlanCode(planCode).SetName(name).SetDescription(desc).
 					SetBillingCycle("ONE_TIME").SetPlanType(subscriptionplan.PlanTypeTIERED).
-					SetBasePrice(fam.oneTime[t]).SetSetupFee(0).SetCurrency("KES").
+					SetBasePrice(s.oneTime).SetSetupFee(0).SetCurrency("KES").
 					SetIsActive(true).SetIsPublic(true).
-					SetTierOrder(useCaseTierOrder(tier)).SetFreeTrialDays(0).
+					SetTierOrder(s.tierOrder).SetFreeTrialDays(0).
 					SetTierLimitsJSON(limits).SetServiceTag("pos").SetUseCase(fam.useCase).SetUpdatedAt(now).Save(ctx)
 			} else {
 				_, err = tx.SubscriptionPlan.Create().
 					SetID(id).SetPlanCode(planCode).SetName(name).SetDescription(desc).
 					SetBillingCycle("ONE_TIME").SetPlanType(subscriptionplan.PlanTypeTIERED).
-					SetBasePrice(fam.oneTime[t]).SetSetupFee(0).SetCurrency("KES").
+					SetBasePrice(s.oneTime).SetSetupFee(0).SetCurrency("KES").
 					SetIsActive(true).SetIsPublic(true).
-					SetTierOrder(useCaseTierOrder(tier)).SetFreeTrialDays(0).
+					SetTierOrder(s.tierOrder).SetFreeTrialDays(0).
 					SetTierLimitsJSON(limits).SetServiceTag("pos").SetUseCase(fam.useCase).
 					SetCreatedAt(now).SetUpdatedAt(now).Save(ctx)
 			}
@@ -62,7 +60,7 @@ func seedUseCasePowerSuiteOneTimePlans(ctx context.Context, tx *ent.Tx) error {
 			if err := seedPlanFeatures(ctx, tx, id, feats); err != nil {
 				return fmt.Errorf("seed features for %s: %w", planCode, err)
 			}
-			log.Printf("  use-case powersuite license: %s (ONE_TIME, KES %.0f, onboarding included)", name, fam.oneTime[t])
+			log.Printf("  use-case powersuite license: %s (ONE_TIME, KES %.0f, onboarding included)", name, s.oneTime)
 		}
 	}
 	return nil
@@ -83,13 +81,12 @@ func seedUseCasePowerSuiteOneTimePlans(ctx context.Context, tx *ent.Tx) error {
 func seedUseCasePowerSuiteSupportPlans(ctx context.Context, tx *ent.Tx) error {
 	now := time.Now()
 	for _, fam := range useCaseFamilies {
-		for t := 0; t < useCaseTierCount; t++ {
-			tier := t // logical tier: 0 Lite … 3 Gold
-			planCode := fmt.Sprintf("SUPPORT_%s_%s", fam.code, useCaseTierCodes[t])
+		for _, s := range useCaseSlots(fam) {
+			planCode := fmt.Sprintf("SUPPORT_%s_%s", fam.code, s.code)
 			id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("plan:"+planCode))
-			name := fmt.Sprintf("PowerSuite %s %s Annual Support", fam.label, useCaseTierNames[t])
+			name := fmt.Sprintf("PowerSuite %s %s Annual Support", fam.label, s.name)
 			desc := fmt.Sprintf("Annual software support, updates and cloud sync for the PowerSuite %s %s perpetual license.",
-				fam.label, useCaseTierNames[t])
+				fam.label, s.name)
 
 			existing, err := tx.SubscriptionPlan.Get(ctx, id)
 			if err != nil && !ent.IsNotFound(err) {
@@ -99,9 +96,9 @@ func seedUseCasePowerSuiteSupportPlans(ctx context.Context, tx *ent.Tx) error {
 				_, err = tx.SubscriptionPlan.UpdateOneID(id).
 					SetPlanCode(planCode).SetName(name).SetDescription(desc).
 					SetBillingCycle("ANNUAL").SetPlanType(subscriptionplan.PlanTypeTIERED).
-					SetBasePrice(fam.support[t]).SetSetupFee(0).SetCurrency("KES").
+					SetBasePrice(s.support).SetSetupFee(0).SetCurrency("KES").
 					SetIsActive(true).SetIsPublic(false).
-					SetTierOrder(useCaseTierOrder(tier)).SetFreeTrialDays(0).
+					SetTierOrder(s.tierOrder).SetFreeTrialDays(0).
 					SetTierLimitsJSON(map[string]any{}).SetServiceTag("platform").SetUseCase(fam.useCase).
 					SetMetadata(map[string]any{"support_plan": true}).
 					SetUpdatedAt(now).Save(ctx)
@@ -109,9 +106,9 @@ func seedUseCasePowerSuiteSupportPlans(ctx context.Context, tx *ent.Tx) error {
 				_, err = tx.SubscriptionPlan.Create().
 					SetID(id).SetPlanCode(planCode).SetName(name).SetDescription(desc).
 					SetBillingCycle("ANNUAL").SetPlanType(subscriptionplan.PlanTypeTIERED).
-					SetBasePrice(fam.support[t]).SetSetupFee(0).SetCurrency("KES").
+					SetBasePrice(s.support).SetSetupFee(0).SetCurrency("KES").
 					SetIsActive(true).SetIsPublic(false).
-					SetTierOrder(useCaseTierOrder(tier)).SetFreeTrialDays(0).
+					SetTierOrder(s.tierOrder).SetFreeTrialDays(0).
 					SetTierLimitsJSON(map[string]any{}).SetServiceTag("platform").SetUseCase(fam.useCase).
 					SetMetadata(map[string]any{"support_plan": true}).
 					SetCreatedAt(now).SetUpdatedAt(now).Save(ctx)
@@ -122,7 +119,7 @@ func seedUseCasePowerSuiteSupportPlans(ctx context.Context, tx *ent.Tx) error {
 			if err := seedPlanFeatures(ctx, tx, id, nil); err != nil {
 				return fmt.Errorf("seed features for %s: %w", planCode, err)
 			}
-			log.Printf("  annual support plan: %s (ANNUAL, KES %.0f)", name, fam.support[t])
+			log.Printf("  annual support plan: %s (ANNUAL, KES %.0f)", name, s.support)
 		}
 	}
 	return nil

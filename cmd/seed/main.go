@@ -149,10 +149,15 @@ func runSeed(ctx context.Context, client *ent.Client, cfg *config.Config) (err e
 		return fmt.Errorf("seed maskani plans: %w", err)
 	}
 
-	// 2.1e Standalone treasury: TREASURY_{STARTER,GROWTH,PROFESSIONAL} for tenants that take
-	// treasury alone (Hadia, a Maskani estate that bills only). See plans_treasury.go.
+	// 2.1e Standalone treasury: TREASURY_{LITE,STARTER,GROWTH,PROFESSIONAL} for tenants that take
+	// treasury alone (a guest house website, a Maskani estate that bills only). See plans_treasury.go.
 	if err := seedTreasuryPlans(ctx, tx); err != nil {
 		return fmt.Errorf("seed treasury plans: %w", err)
+	}
+
+	// 2.1e2 Private Dedicated Platform plans for single-client builds (Hadia). See plans_dedicated.go.
+	if err := seedDedicatedPlans(ctx, tx); err != nil {
+		return fmt.Errorf("seed dedicated plans: %w", err)
 	}
 
 	// 2.1f Standalone MarketFlow: MARKETFLOW_{STARTER,LITE,GROWTH,PRO,BUSINESS} for businesses that

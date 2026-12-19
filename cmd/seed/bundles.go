@@ -55,7 +55,9 @@ func seedBundles(ctx context.Context, tx *ent.Tx) error {
 				{ProductCode: "erp"},
 			},
 			tiers: []schema.BundleTier{
+				{PlanCode: "POWERSUITE_HOSP_LITE", MonthlyPrice: 1500, YearlyPrice: 18000},
 				{PlanCode: "POWERSUITE_HOSP_BASIC", MonthlyPrice: 2500, YearlyPrice: 30000},
+				{PlanCode: "POWERSUITE_HOSP_PLUS", MonthlyPrice: plusMonthly, YearlyPrice: plusMonthly * 12},
 				{PlanCode: "POWERSUITE_HOSP_PRO", MonthlyPrice: 4000, YearlyPrice: 48000},
 				{PlanCode: "POWERSUITE_HOSP_GOLD", MonthlyPrice: 6500, YearlyPrice: 78000},
 				{PlanCode: "POWERSUITE_HOSP_ENTERPRISE", MonthlyPrice: 8500, YearlyPrice: 102000},
@@ -77,7 +79,9 @@ func seedBundles(ctx context.Context, tx *ent.Tx) error {
 				{ProductCode: "erp"},
 			},
 			tiers: []schema.BundleTier{
+				{PlanCode: "POWERSUITE_DUKA_LITE", MonthlyPrice: 1500, YearlyPrice: 18000},
 				{PlanCode: "POWERSUITE_DUKA_BASIC", MonthlyPrice: 2500, YearlyPrice: 30000},
+				{PlanCode: "POWERSUITE_DUKA_PLUS", MonthlyPrice: plusMonthly, YearlyPrice: plusMonthly * 12},
 				{PlanCode: "POWERSUITE_DUKA_PRO", MonthlyPrice: 4000, YearlyPrice: 48000},
 				{PlanCode: "POWERSUITE_DUKA_GOLD", MonthlyPrice: 6500, YearlyPrice: 78000},
 				{PlanCode: "POWERSUITE_DUKA_ENTERPRISE", MonthlyPrice: 8500, YearlyPrice: 102000},
