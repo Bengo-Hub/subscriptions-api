@@ -236,7 +236,7 @@ marketflow.
 
 | Plan | KES / month | Users | Wallets | Adds |
 |---|---|---|---|---|
-| `TREASURY_LITE` (2026-12-19) | 2,500 | 2 | 1 | Basic books and payment gateways: M-Pesa and card collection, 20 payment links, quotations, invoices, customers and vendors, AR and AP, tax codes, KRA eTIMS. No ledger module, credit notes or approvals. For a business like The Nook's booking site. |
+| `TREASURY_LITE` (2026-12-19) | 2,500 | 2 | 1 | Basic books and payment gateways: M-Pesa and card collection, 20 payment links, quotations, invoices, customers and vendors, AR and AP, tax codes, KRA eTIMS. No ledger module, credit notes or approvals. The Nook has been on it since 2026-12-19, with a one-month trial set on its own subscription. |
 | `TREASURY_STARTER` | 4,000 | 3 | 3 | M-Pesa and card collection, payment links, quotations, invoices and credit notes, customer and vendor ledgers, AR and AP, double-entry ledger, tax codes, KRA eTIMS, treasury approvals, smart tax advisor |
 | `TREASURY_GROWTH` | 8,000 | 10 | Unlimited | Escrow wallets, bulk and scheduled payouts (1,000 rows a run), payment and journal vouchers, full reconciliation, audit trail, cash forecasting, BI reports, treasury budgets (`treasury_budgets`) |
 | `TREASURY_PROFESSIONAL` | 15,000 | 25 | Unlimited | Multiple currencies (5), equity and royalty payouts, API access, webhooks, custom integrations |
