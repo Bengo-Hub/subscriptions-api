@@ -1365,6 +1365,7 @@ func (h *PlatformHandler) UpdateSubscription(w http.ResponseWriter, r *http.Requ
 		upd = upd.SetStatus(tenantsubscription.Status(*body.Status))
 	}
 
+	planChanged := false
 	if body.PlanCode != nil {
 		plan, planErr := h.client.SubscriptionPlan.Query().
 			Where(subscriptionplan.PlanCode(*body.PlanCode)).
@@ -1380,7 +1381,10 @@ func (h *PlatformHandler) UpdateSubscription(w http.ResponseWriter, r *http.Requ
 		}
 		upd = upd.SetPlanID(plan.ID)
 		// An agreed price belongs to the plan it was set on; this request can set a new one below.
-		if plan.ID != sub.PlanID {
+		// Only clear when it does not: a clear and a set of the same column in one UPDATE is
+		// refused by Postgres ("multiple assignments", Hadia's move on 2026-12-19).
+		planChanged = plan.ID != sub.PlanID
+		if planChanged && body.CustomBasePrice == nil && !body.ClearCustomPrice {
 			upd = upd.ClearCustomBasePrice().ClearCustomPriceReason()
 		}
 	}
@@ -1399,6 +1403,9 @@ func (h *PlatformHandler) UpdateSubscription(w http.ResponseWriter, r *http.Requ
 			upd = upd.SetCustomBasePrice(*body.CustomBasePrice).SetCustomPriceSetAt(time.Now())
 			if body.CustomPriceReason != nil {
 				upd = upd.SetCustomPriceReason(*body.CustomPriceReason)
+			} else if planChanged {
+				// The old plan's reason does not describe a price agreed for the new plan.
+				upd = upd.ClearCustomPriceReason()
 			}
 			if setBy != uuid.Nil {
 				upd = upd.SetCustomPriceSetBy(setBy)
