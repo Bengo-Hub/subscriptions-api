@@ -230,8 +230,9 @@ tier 3 treasury set from Growth). Limits are `erpLimits(tier)` plus `max_units`.
 them). For a tenant that needs payments, invoicing and the ledger but none of POS, inventory,
 ordering or ERP, such as Hadia (gift registry escrow) or a property platform that bills through
 treasury. SSO and notifications come with every subscription and are never sold separately.
-Every feature is a catalog code owned by treasury or the platform, never another product's, so
-the token's `active_service_tags` open treasury only (`plans_treasury_test.go` checks this).
+Every own feature is a catalog code owned by treasury or the platform. Since 2026-11-27 every tier
+also carries the MarketFlow Starter codes, so the token's `active_service_tags` open treasury and
+marketflow.
 
 | Plan | KES / month | Users | Wallets | Adds |
 |---|---|---|---|---|
