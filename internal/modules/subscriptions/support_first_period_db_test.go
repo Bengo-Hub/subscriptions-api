@@ -20,7 +20,7 @@ func TestStandardAgreementWithFirstPeriodIncluded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	license := mustPlan(t, client, "WEBSITE_ONE_TIME", "ONE_TIME", 45000)
+	license := mustPlan(t, client, "WEBSITE_ONE_TIME", "ONE_TIME", 45000) // test fixture only; no such plan is seeded
 	support := mustPlan(t, client, "SUPPORT_WEBSITE", "ANNUAL", 7000)
 	if err := client.SubscriptionPlan.UpdateOneID(support.ID).
 		SetMetadata(map[string]any{"support_plan": true, MetaFirstPeriodIncluded: true}).Exec(ctx); err != nil {

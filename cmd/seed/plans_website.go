@@ -13,15 +13,15 @@ import (
 	"github.com/bengobox/subscription-service/internal/modules/subscriptions"
 )
 
-// seedWebsitePlans seeds the client website pair: a site built for one client for a one-time price
-// (WEBSITE_ONE_TIME), and its yearly domain, hosting and support fee (SUPPORT_WEBSITE, KES 7,000).
-// The build price already holds the first year, so SUPPORT_WEBSITE carries
-// MetaFirstPeriodIncluded and the first yearly charge falls due on the first anniversary.
+// seedWebsitePlans seeds a client website's yearly domain, hosting and support fee
+// (SUPPORT_WEBSITE, KES 7,000). The website build is a one-off project price invoiced in treasury,
+// not a plan (owner, 2026-12-19: the WEBSITE_ONE_TIME plan was deleted). The build price holds the
+// first year, so SUPPORT_WEBSITE carries MetaFirstPeriodIncluded and the first yearly charge falls
+// due on the first anniversary.
 //
-// Neither unlocks a product: the tenant gets the core services every tenant has (auth,
-// subscriptions, notifications), and buys message credits or a product such as MarketFlow on its
-// own. Both are assigned by the platform owner, never sold on the pricing page. The build price is
-// a list price; the price agreed with a client goes on its subscription.
+// It unlocks no product: the tenant gets the core services every tenant has (auth, subscriptions,
+// notifications) and buys message credits or a product such as Treasury or MarketFlow on its own.
+// The platform owner assigns it as a support agreement; it is never sold on the pricing page.
 func seedWebsitePlans(ctx context.Context, tx *ent.Tx) error {
 	now := time.Now()
 	plans := []struct {
@@ -29,7 +29,6 @@ func seedWebsitePlans(ctx context.Context, tx *ent.Tx) error {
 		price                   float64
 		meta                    map[string]any
 	}{
-		{"WEBSITE_ONE_TIME", "Client Website", "A website built for one client, with the first year of domain, hosting and support.", "ONE_TIME", 45000, map[string]any{}},
 		{"SUPPORT_WEBSITE", "Website Yearly Fee", "Domain, hosting and support of a client website for one year.", "ANNUAL", 7000,
 			map[string]any{"support_plan": true, subscriptions.MetaFirstPeriodIncluded: true}},
 	}

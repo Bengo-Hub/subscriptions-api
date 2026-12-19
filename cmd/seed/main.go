@@ -218,7 +218,7 @@ func runSeed(ctx context.Context, client *ent.Client, cfg *config.Config) (err e
 		return fmt.Errorf("seed library support plans: %w", err)
 	}
 
-	// 2.15c Seed the client website pair (one-time build plus the KES 7,000 yearly fee).
+	// 2.15c Seed the client website yearly fee (KES 7,000); the build itself is not a plan.
 	if err := seedWebsitePlans(ctx, tx); err != nil {
 		return fmt.Errorf("seed website plans: %w", err)
 	}
