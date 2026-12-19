@@ -1105,7 +1105,7 @@ checks every feature they granted is in a PowerSuite tier.
 
 ### Client websites: first year in the build price (2026-12-17)
 
-`WEBSITE_ONE_TIME` is a website built for one client. `SUPPORT_WEBSITE` is its yearly domain, hosting and support fee, KES 7,000. Both are hidden from the pricing page and assigned by the platform owner (`cmd/seed/plans_website.go`).
+A website built for one client is a project: its build price is invoiced once in treasury and is not a plan. `SUPPORT_WEBSITE` is its yearly domain, hosting and support fee, KES 7,000, hidden from the pricing page and assigned by the platform owner as a support agreement (`cmd/seed/plans_website.go`). A `WEBSITE_ONE_TIME` plan existed from 2026-12-17 and was deleted on 2026-12-19 (owner); The Nook, its only user, moved to Treasury Lite.
 
 The support plan carries the metadata key `first_period_included`. The standard agreement then counts year one as settled and bills in advance: the first charge falls due on the first anniversary of the subscription and covers the year ahead. The invoice goes out 7 days before that date, and the usual reminders follow during the 7 days of grace. Every other support plan still bills in arrears.
 
