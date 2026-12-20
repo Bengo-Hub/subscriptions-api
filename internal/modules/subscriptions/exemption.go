@@ -22,9 +22,13 @@ var ErrExemptTenant = errors.New("tenant is exempt from subscriptions")
 // JWT-level exemption in auth-api (IsDemo / IsPlatformOwner) and the shared-auth-client
 // IsGatingExempt funnel.
 var exemptSlugs = map[string]bool{
-	"codevertex":      true, // platform owner (operating tenant)
-	"codevertex-demo": true, // demo sandbox — see project_demo_tenant memory
+	platformOwnerSlug: true, // platform owner (operating tenant)
+	demoSlug:          true, // demo sandbox — see project_demo_tenant memory
 }
+
+// demoSlug is the public demo sandbox among exemptSlugs. Its exempt answer is marked
+// IsDemoBypass, so each product gives it that product's free plan (owner, 2026-12-02).
+const demoSlug = "codevertex-demo"
 
 // ExemptSlugs lists the built-in exempt tenant slugs, for SQL reports that cannot call
 // IsExemptTenant once per row.
@@ -72,6 +76,14 @@ func (s *Service) IsPlatformTenant(ctx context.Context, tenantID uuid.UUID) bool
 		return false
 	}
 	return t.Slug == platformOwnerSlug
+}
+
+// IsDemoTenant reports whether the tenant is the public demo sandbox (demoSlug), whose answers
+// carry is_demo_bypass so each product gives it its free plan. False on a lookup error, so the
+// platform owner is never mistaken for the demo.
+func (s *Service) IsDemoTenant(ctx context.Context, tenantID uuid.UUID) bool {
+	t, err := s.client.Tenant.Query().Where(enttenant.IDEQ(tenantID)).Only(ctx)
+	return err == nil && t.Slug == demoSlug
 }
 
 // SetTenantExemption flips a tenant's explicit subscription-exemption flag. Platform-admin only
@@ -141,6 +153,10 @@ func (s *Service) exemptResult(ctx context.Context, tenantID uuid.UUID) *Subscri
 		ActiveServiceTags:  s.allServiceTags(ctx),
 		AddOns:             []AddOnInfo{},
 	}
+	// The demo is marked on this normal path (owner, 2026-12-02), with exempt true, so a product
+	// can tell it from the older error-path answer (demoBypasResponse), which carries the mark for
+	// the platform owner too and no exempt field.
+	result.IsDemoBypass = s.IsDemoTenant(ctx, tenantID)
 	// An exempt tenant can still carry a real TenantSubscription row purely for CLASSIFICATION/
 	// PRESENTATION purposes (facility_type -> hospital-ui's adaptive nav; plan code/name for
 	// display) — 2026-09-02, deliberately relaxed so a platform-owner-assigned plan (via the

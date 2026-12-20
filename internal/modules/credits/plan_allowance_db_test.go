@@ -216,3 +216,61 @@ func TestClearUngrantedAIAllowances(t *testing.T) {
 		t.Fatalf("a second run finds nothing: %+v %v", res, err)
 	}
 }
+
+// Owner, 2026-12-02: included AI credits refill at the tenant's own billing period start, not on
+// the 1st of the calendar month. A second run inside the period changes nothing, a new month
+// inside the same period refills nothing, and the next period starts the allowance again.
+func TestAllowanceRefillsAtThePeriodStart(t *testing.T) {
+	f := newFixture(t, map[string]any{"ai_credits_monthly": 50})
+	ctx := context.Background()
+	start := time.Date(2026, 11, 25, 17, 12, 0, 0, time.UTC)
+	if _, err := f.orm.TenantSubscription.UpdateOneID(f.subID).
+		SetCurrentPeriodStart(start).SetCurrentPeriodEnd(start.AddDate(0, 1, 0)).Save(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.RefillAllowances(ctx, start.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	f.spend(t, "ai_credits", 20, "used-20")
+	// 1 December is a new calendar month but the same billing period.
+	if _, err := f.svc.RefillAllowances(ctx, time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if b := f.bal(t, "ai_credits_quota"); b != 30 {
+		t.Fatalf("the 1st of the month must not refill inside the period: %d", b)
+	}
+	next := start.AddDate(0, 1, 0)
+	if _, err := f.orm.TenantSubscription.UpdateOneID(f.subID).
+		SetCurrentPeriodStart(next).SetCurrentPeriodEnd(next.AddDate(0, 1, 0)).Save(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.RefillAllowances(ctx, next.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if b := f.bal(t, "ai_credits_quota"); b != 50 {
+		t.Fatalf("the new period refills the allowance: %d", b)
+	}
+}
+
+// The switch from monthly keys to period keys refills nobody twice: a grant already made this
+// month under the old monthly key, after the period started, is that period's grant.
+func TestPeriodKeyCutoverKeepsThisMonthsGrant(t *testing.T) {
+	f := newFixture(t, map[string]any{"ai_credits_monthly": 50})
+	ctx := context.Background()
+	start := time.Date(2026, 11, 25, 17, 12, 0, 0, time.UTC)
+	if _, err := f.orm.TenantSubscription.UpdateOneID(f.subID).
+		SetCurrentPeriodStart(start).SetCurrentPeriodEnd(start.AddDate(0, 1, 0)).Save(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The old job granted this month's allowance on 1 December, under its monthly key.
+	if _, err := f.svc.wallets.SetQuota(ctx, f.tenantID, "ai_credits_quota", 50, "w:2026-12", "AI monthly allowance"); err != nil {
+		t.Fatal(err)
+	}
+	f.spend(t, "ai_credits", 20, "used-20-cutover")
+	if _, err := f.svc.RefillAllowances(ctx, time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if b := f.bal(t, "ai_credits_quota"); b != 30 {
+		t.Fatalf("the cutover must not refill a period already granted: %d", b)
+	}
+}

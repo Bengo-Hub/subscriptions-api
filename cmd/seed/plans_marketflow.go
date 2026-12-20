@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -113,7 +114,13 @@ func marketflowPlanFeatures(tier int) []string {
 	}
 	f = unionFeatures(f, marketflowStudioFeatures(tier))
 	f = unionFeatures(f, marketflowSEOFeatures(tier))
-	return unionFeatures(f, marketflowAdsFeatures(tier))
+	f = unionFeatures(f, marketflowAdsFeatures(tier))
+	// Unlimited campaigns only where max_campaigns is -1 (owner, 2026-12-02): GROWTH keeps its
+	// limit of 10, so the CRM block's unlimited_campaigns claim is dropped there.
+	if marketflowPlanLimits(tier)["max_campaigns"] != -1 {
+		f = slices.DeleteFunc(f, func(c string) bool { return c == "unlimited_campaigns" })
+	}
+	return f
 }
 
 // marketflowSEOFeatures are Search Console and Google Business Profile (owner, 2026-12-07,

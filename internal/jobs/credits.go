@@ -10,9 +10,10 @@ import (
 	"github.com/bengobox/subscription-service/internal/modules/credits"
 )
 
-// StartCreditsJob refills recurring credit allowances (WhatsApp tiers, plan AI credits) at the
-// start of each calendar month and zeroes the allowance of lapsed tiers. RefillAllowances is
-// idempotent per month, so the hourly cadence only bounds how late a new month's refill lands.
+// StartCreditsJob refills recurring credit allowances (WhatsApp tiers each calendar month, plan AI
+// credits at each tenant's billing period start) and zeroes the allowance of lapsed tiers.
+// RefillAllowances is idempotent per month or period, so the hourly cadence only bounds how late a
+// refill lands.
 func StartCreditsJob(ctx context.Context, log *zap.Logger, svc *credits.Service) {
 	log = log.Named("credits.job")
 	go func() {

@@ -241,6 +241,9 @@ type SubscriptionResult struct {
 	// (platform/demo tenants + explicitly-flagged tenants). auth-api embeds this as the
 	// JWT sub_exempt claim so every downstream service bypasses subscription gating.
 	Exempt bool `json:"exempt"`
+	// IsDemoBypass marks the public demo tenant's exempt answer, so a product gives the demo its
+	// free plan instead of every feature (owner, 2026-12-02; MarketFlow DEMO_PLAN_CODE).
+	IsDemoBypass bool `json:"is_demo_bypass,omitempty"`
 	// SupportFeeStatus/SupportFeeDueAt reflect the tenant's CURRENT SupportFeeCycle (perpetual/
 	// one-time-license tenants only — see internal/ent/schema/support_fee_cycle.go). Empty/nil
 	// when the tenant has no support-fee obligation at all. Minted into the JWT

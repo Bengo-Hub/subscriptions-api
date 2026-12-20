@@ -153,3 +153,18 @@ func TestMarketflowPlansCarryNoOtherProduct(t *testing.T) {
 		}
 	}
 }
+
+// Owner, 2026-12-02: a plan claims unlimited campaigns only when its max_campaigns is -1. GROWTH
+// keeps max_campaigns 10, so it gets basic_campaigns and not unlimited_campaigns.
+func TestUnlimitedCampaignsOnlyWithoutACampaignLimit(t *testing.T) {
+	for tier := 1; tier <= 5; tier++ {
+		feats := marketflowPlanFeatures(tier)
+		unlimited := marketflowPlanLimits(tier)["max_campaigns"] == -1
+		if got := slices.Contains(feats, "unlimited_campaigns"); got != unlimited {
+			t.Errorf("tier %d: unlimited_campaigns %v, max_campaigns %v", tier, got, marketflowPlanLimits(tier)["max_campaigns"])
+		}
+		if tier >= 2 && !slices.Contains(feats, "basic_campaigns") {
+			t.Errorf("tier %d lost basic_campaigns", tier)
+		}
+	}
+}

@@ -99,10 +99,11 @@ func (s *Service) SetTierAutoRenew(ctx context.Context, tenantID uuid.UUID, serv
 	return err
 }
 
-// RefillAllowances brings every recurring allowance wallet in line with the current calendar
-// month: live tiers get their monthly units, lapsed tiers drop to zero, and plans that grant a
-// monthly allowance (AI credits) refill it. Each reset is keyed by month, so running the job
-// any number of times a day, on any number of replicas, changes nothing after the first run.
+// RefillAllowances brings every recurring allowance wallet in line: live tiers get their monthly
+// units each calendar month, lapsed tiers drop to zero, and plans that grant an allowance (AI
+// credits) refill it at the start of the tenant's own billing period. Each reset is keyed by its
+// month or period, so running the job any number of times a day, on any number of replicas,
+// changes nothing after the first run.
 func (s *Service) RefillAllowances(ctx context.Context, now time.Time) (int, error) {
 	window := now.UTC().Format("2006-01")
 	applied := 0
@@ -136,6 +137,15 @@ func (s *Service) RefillAllowances(ctx context.Context, now time.Time) (int, err
 	}
 }
 
+// periodKey keys a plan allowance's refill by the subscription's current period start, so it
+// runs once per billing period; a subscription without a period falls back to the month.
+func periodKey(sub *ent.TenantSubscription, month string) string {
+	if sub.CurrentPeriodStart.IsZero() {
+		return "w:" + month
+	}
+	return "p:" + sub.CurrentPeriodStart.UTC().Format("2006-01-02T15")
+}
+
 func (s *Service) refillOne(ctx context.Context, sub *ent.TenantSubscription, window string, now time.Time) (int, error) {
 	n := 0
 	// The WhatsApp categories share one allowance wallet: it is set once.
@@ -164,8 +174,11 @@ func (s *Service) refillOne(ctx context.Context, sub *ent.TenantSubscription, wi
 				target = tier.MonthlyUnit
 			}
 		case spec.PlanQuotaKey != "":
+			// A plan's included allowance refills at the tenant's own billing period start, not
+			// on the 1st of the month (owner, 2026-12-02): one grant per period.
+			key = periodKey(sub, window)
 			// A paid trial gets no included allowance (allowanceLimit). Its own key keeps the
-			// month's real grant free for the first payment later the same month.
+			// period's real grant free for the first payment later the same period.
 			limit, trial, err := s.allowance(ctx, sub, spec.PlanQuotaKey)
 			if err != nil {
 				return n, err
@@ -175,6 +188,19 @@ func (s *Service) refillOne(ctx context.Context, sub *ent.TenantSubscription, wi
 			}
 			if limit > 0 {
 				target = limit
+				// Cut over from the monthly key: a grant made under this month's old key since
+				// the period started is this period's grant, so the switch refills nobody twice.
+				legacy := "w:" + window
+				if strings.HasSuffix(key, ":trial") {
+					legacy += ":trial"
+				}
+				if strings.HasPrefix(key, "p:") {
+					if done, err := s.wallets.QuotaKeySince(ctx, sub.TenantID, spec.QuotaTag, legacy, sub.CurrentPeriodStart); err != nil {
+						return n, err
+					} else if done {
+						continue
+					}
+				}
 			} else if limit == 0 {
 				// The plan grants no allowance (any more): clear what an earlier plan left behind,
 				// without writing an empty wallet for every tenant.

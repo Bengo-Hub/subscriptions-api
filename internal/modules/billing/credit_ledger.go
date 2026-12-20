@@ -807,6 +807,20 @@ func (s *TokenWalletService) SetQuota(ctx context.Context, tenantID uuid.UUID, q
 	return true, nil
 }
 
+// QuotaKeySince reports whether the tenant's quotaTag wallet has a row with key written at or
+// after since (one indexed lookup on wallet_id and idempotency_key).
+func (s *TokenWalletService) QuotaKeySince(ctx context.Context, tenantID uuid.UUID, quotaTag, key string, since time.Time) (bool, error) {
+	if err := s.requireDB(); err != nil {
+		return false, err
+	}
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM api_token_transactions t
+		JOIN api_token_wallets w ON w.id = t.wallet_id
+		WHERE w.tenant_id = $1 AND w.service_tag = $2 AND t.idempotency_key = $3 AND t.created_at >= $4`,
+		tenantID, quotaTag, key, since).Scan(&n)
+	return n > 0, err
+}
+
 // CreditKeysLike returns the idempotency keys of a tenant's wallet rows that match the SQL LIKE
 // pattern, as a set (for a read model such as which invited businesses were rewarded).
 func (s *TokenWalletService) CreditKeysLike(ctx context.Context, tenantID uuid.UUID, serviceTag, like string) (map[string]bool, error) {
