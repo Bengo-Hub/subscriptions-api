@@ -483,7 +483,9 @@ func New(
 						r.With(requirePlatformOwner).Post("/admin/tenants/{tenant_id}/licences", licenceHandler.AdminIssue)
 					}
 					r.With(requirePlatformOwner).Post("/admin/tenants/{tenant_id}/credits/{service}/grant", creditsHandler.AdminGrant)
-					// Platform admin: grant a paid purchase the reconcile job gave up on, under the payment's own key
+					// Platform admin: a tenant's paid purchases still waiting for their grant, and granting one
+					// the reconcile job gave up on, under the payment's own key
+					r.With(requirePlatformOwner).Get("/admin/tenants/{tenant_id}/credits/purchases", creditsHandler.AdminPurchaseIssues)
 					r.With(requirePlatformOwner).Post("/admin/tenants/{tenant_id}/credits/purchases/{intent_id}/grant", creditsHandler.AdminGrantPurchase)
 					// Platform admin: who holds balances, tiers and overage, platform totals, and the
 					// messaging settings.

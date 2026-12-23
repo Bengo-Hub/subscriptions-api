@@ -93,6 +93,7 @@ func newCreditsFixture(t *testing.T) *creditsFixture {
 	r := chi.NewRouter()
 	r.Get("/credits", h.List)
 	r.Post("/credits/purchases/{intent_id}/confirm", h.ConfirmPurchase)
+	r.Get("/admin/tenants/{tenant_id}/credits/purchases", h.AdminPurchaseIssues)
 	r.Post("/admin/tenants/{tenant_id}/credits/purchases/{intent_id}/grant", h.AdminGrantPurchase)
 	f.router = r
 	return f
@@ -172,5 +173,44 @@ func TestAdminGrantsAFailedPurchaseOnce(t *testing.T) {
 		if issues, _ := f.issues(t); len(issues) != 0 || balance() != 60 {
 			t.Fatalf("after %s: issues %v balance %d, want none and 60", path, issues, balance())
 		}
+	}
+}
+
+// The platform admin's list of a tenant's stuck purchases carries the last error the tenant's own
+// list hides, and a granted purchase leaves it.
+func TestAdminListsAStuckPurchaseWithItsError(t *testing.T) {
+	f := newCreditsFixture(t)
+	ctx, intent := context.Background(), uuid.New()
+	list := "/admin/tenants/" + f.tenant.String() + "/credits/purchases"
+	read := func() []map[string]any {
+		t.Helper()
+		code, body := f.call(http.MethodGet, list)
+		var got struct {
+			Purchases []map[string]any `json:"purchases"`
+		}
+		if err := json.Unmarshal([]byte(body), &got); err != nil || code != http.StatusOK || got.Purchases == nil {
+			t.Fatalf("GET %s: %d %v %s", list, code, err, body)
+		}
+		return got.Purchases
+	}
+	if got := read(); len(got) != 0 {
+		t.Fatalf("before any: %v", got)
+	}
+	if err := f.svc.QueueFulfilRetry(ctx, f.tenant, intent, errors.New("treasury-api timed out")); err != nil {
+		t.Fatal(err)
+	}
+	got := read()
+	if len(got) != 1 || got[0]["intent_id"] != intent.String() || got[0]["last_error"] != "treasury-api timed out" || got[0]["status"] != "retrying" {
+		t.Fatalf("stuck purchase: %v", got)
+	}
+	f.status = "succeeded"
+	if code, body := f.call(http.MethodPost, list+"/"+intent.String()+"/grant"); code != http.StatusOK {
+		t.Fatalf("grant: %d %s", code, body)
+	}
+	if got := read(); len(got) != 0 {
+		t.Fatalf("after the grant: %v", got)
+	}
+	if code, _ := f.call(http.MethodGet, "/admin/tenants/not-a-uuid/credits/purchases"); code != http.StatusBadRequest {
+		t.Fatalf("bad tenant id: %d", code)
 	}
 }

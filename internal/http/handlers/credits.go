@@ -409,6 +409,41 @@ func (h *CreditsHandler) AdminGrant(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"balance": bal, "applied": applied})
 }
 
+// adminPurchaseIssue is a stuck purchase as the platform admin sees it: with the last error, which
+// the tenant's own list leaves out because it can name internal services.
+type adminPurchaseIssue struct {
+	credits.PurchaseIssue
+	LastError string `json:"last_error"`
+}
+
+// AdminPurchaseIssues godoc
+// @Summary A tenant's paid credit purchases whose grant is being retried or gave up
+// @Description For the platform admin's tenant page, oldest first, each with its attempts and the last error (support only). Grant one with POST /admin/tenants/{tenant_id}/credits/purchases/{intent_id}/grant.
+// @Tags Credits
+// @Produce json
+// @Security BearerAuth
+// @Param tenant_id path string true "Tenant UUID"
+// @Success 200 {object} map[string]any
+// @Router /admin/tenants/{tenant_id}/credits/purchases [get]
+func (h *CreditsHandler) AdminPurchaseIssues(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := uuid.Parse(chi.URLParam(r, "tenant_id"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid tenant_id"})
+		return
+	}
+	issues, err := h.svc.PurchaseIssues(r.Context(), tenantID)
+	if err != nil {
+		h.log.Error("credit purchase issues not read", zap.String("tenant_id", tenantID.String()), zap.Error(err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load the purchases"})
+		return
+	}
+	out := make([]adminPurchaseIssue, 0, len(issues))
+	for _, is := range issues {
+		out = append(out, adminPurchaseIssue{PurchaseIssue: is, LastError: is.LastError})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"purchases": out})
+}
+
 // AdminGrantPurchase godoc
 // @Summary Grant a paid credit purchase whose automatic grant failed
 // @Description For a purchase the reconcile job gave up on. Treasury is asked for the payment, so only a paid credit purchase grants, and the units are keyed by the payment: a repeated call or a later confirm adds nothing. It clears the purchase from the tenant's purchase_issues. Use it instead of adding units by hand, which a later confirm would add again. 409 with the reason when nothing was granted.
