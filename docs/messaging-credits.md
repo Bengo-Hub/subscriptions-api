@@ -161,6 +161,9 @@ Platform owner:
 * `POST /api/v1/admin/tenants/{tenant_id}/credits/purchases/{intent_id}/grant` grants a paid purchase the reconcile job gave
   up on. It asks Treasury for the payment and uses the payment's own key, so a repeat or a later confirm adds nothing, and it
   clears the purchase. Use it for a failed purchase, never the units grant above: a later confirm would add those again.
+* `GET /api/v1/admin/tenants/{tenant_id}/credits/purchases` lists the tenant's purchases still retrying or given up, oldest
+  first, with the last error that the tenant's own `purchase_issues` leaves out. The platform tenant page in
+  subscriptions-ui shows them with a Grant button that calls the route above.
 * `GET /api/v1/admin/credits/tenants` lists who holds what. See the next section.
 * `GET /api/v1/admin/credits/overview` gives platform totals per service.
 * `GET` and `PUT /api/v1/admin/credits/settings` read and change the messaging settings.
