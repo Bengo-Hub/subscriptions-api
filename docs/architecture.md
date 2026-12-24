@@ -93,6 +93,11 @@ Polls the `outbox_events` table for `PENDING` events, publishes to NATS JetStrea
 
 - Validates JWTs from `sso.codevertexafrica.com` via JWKS
 - Supports API key fallback (`X-API-Key: INTERNAL_SERVICE_KEY`) for service-to-service calls
+- Only an internal service or a platform key may name another tenant (body `tenant_id`, the tenant in
+  the path) or manage a tenant's RBAC (`trustedService` in `internal/http/handlers/service_caller.go`).
+  A tenant's own App key is a service caller too (auth-api returns its App type, "tenant", as the
+  service), but it acts for its own tenant only. Before 25 December 2026 it could read and change any
+  tenant's subscription.
 - Extracts `tenant_id` from JWT claims via httpware middleware
 - **No local RBAC**: subscription service validates auth via auth-api JWT claims. Plan/config mutations require `IsPlatformOwner`.
 

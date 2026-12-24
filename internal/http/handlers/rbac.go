@@ -265,7 +265,7 @@ func tenantRBACAllowed(r *http.Request) bool {
 	if !ok || claims == nil {
 		return false
 	}
-	if claims.IsService || claims.IsPlatformOwner {
+	if trustedService(claims) || claims.IsPlatformOwner {
 		return true
 	}
 	tenantID, err := uuid.Parse(chi.URLParam(r, "tenant"))

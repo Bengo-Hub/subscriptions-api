@@ -26,6 +26,11 @@ func TestRequireTenantRBACAdmin(t *testing.T) {
 		{"same tenant admin", &authclient.Claims{TenantID: tenant.String(), Roles: []string{"admin"}}, http.StatusOK},
 		{"platform owner", &authclient.Claims{TenantID: other.String(), IsPlatformOwner: true}, http.StatusOK},
 		{"service account", &authclient.Claims{IsService: true}, http.StatusOK},
+		// A tenant's own App key (auth-api service "tenant") is a service caller too, but not a
+		// trusted one: it never manages RBAC, its own tenant's or another's (25 December 2026).
+		{"tenant App key of another tenant", &authclient.Claims{TenantID: other.String(), IsService: true, ServiceName: "tenant", Roles: []string{"service"}}, http.StatusForbidden},
+		{"tenant App key of this tenant", &authclient.Claims{TenantID: tenant.String(), IsService: true, ServiceName: "tenant", Roles: []string{"service"}}, http.StatusForbidden},
+		{"platform App key", &authclient.Claims{TenantID: other.String(), IsService: true, ServiceName: "platform", IsPlatformOwner: true}, http.StatusOK},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

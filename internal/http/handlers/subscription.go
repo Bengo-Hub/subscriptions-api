@@ -49,7 +49,7 @@ func bodyTenantAllowed(r *http.Request, bodyID uuid.UUID) bool {
 		return true
 	}
 	if claims, ok := authclient.ClaimsFromContext(r.Context()); ok && claims != nil {
-		if claims.IsService || claims.IsPlatformOwner {
+		if trustedService(claims) || claims.IsPlatformOwner {
 			return true
 		}
 		return claims.TenantID == bodyID.String()
@@ -162,7 +162,7 @@ func (h *SubscriptionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// A service caller (auth-api at sign-up) starting a trial charges nothing: no terms needed.
-	if claims, ok := authclient.ClaimsFromContext(ctx); ok && claims.IsService && in.TrialDays > 0 {
+	if claims, ok := authclient.ClaimsFromContext(ctx); ok && trustedService(claims) && in.TrialDays > 0 {
 		in.SignupTrial = true
 	}
 	// Stamp the accepting user from the JWT when the client didn't supply one.
@@ -352,7 +352,7 @@ func (h *SubscriptionHandler) GetByTenantID(w http.ResponseWriter, r *http.Reque
 	// user fetching their OWN tenant's subscription. Without this check any authenticated user
 	// of any tenant could read any other tenant's plan/features/limits by guessing a UUID.
 	if claims, ok := authclient.ClaimsFromContext(r.Context()); ok && claims != nil {
-		if !claims.IsService && !claims.IsPlatformOwner && claims.TenantID != tenantIDStr {
+		if !trustedService(claims) && !claims.IsPlatformOwner && claims.TenantID != tenantIDStr {
 			h.respondWithError(w, http.StatusForbidden, "not authorized for this tenant")
 			return
 		}
@@ -510,7 +510,7 @@ func (h *SubscriptionHandler) GetEntitledServices(w http.ResponseWriter, r *http
 	}
 	// Same rule as GetByTenantID: S2S key, platform owner, or the tenant's own users only.
 	if claims, ok := authclient.ClaimsFromContext(r.Context()); ok && claims != nil {
-		if !claims.IsService && !claims.IsPlatformOwner && claims.TenantID != tenantIDStr {
+		if !trustedService(claims) && !claims.IsPlatformOwner && claims.TenantID != tenantIDStr {
 			h.respondWithError(w, http.StatusForbidden, "not authorized for this tenant")
 			return
 		}
@@ -774,6 +774,12 @@ func (h *SubscriptionHandler) UpdateSettings(w http.ResponseWriter, r *http.Requ
 // @Success 200 {object} map[string]interface{}
 // @Router /subscriptions/expiring [get]
 func (h *SubscriptionHandler) ListExpiring(w http.ResponseWriter, r *http.Request) {
+	// Every tenant's expiring plans: internal services (notifications' expiry warnings) and
+	// platform owners only. Before 25 December 2026 any signed-in caller could list them.
+	if claims, ok := authclient.ClaimsFromContext(r.Context()); !ok || claims == nil || (!trustedService(claims) && !claims.IsPlatformOwner) {
+		h.respondWithError(w, http.StatusForbidden, "service or platform owner only")
+		return
+	}
 	daysStr := r.URL.Query().Get("days")
 	days := 7 // default
 	if daysStr != "" {
