@@ -309,26 +309,37 @@ type featureDef struct {
 // to all tenants regardless of plan level.
 // The messaging behaviours (birthday greetings and WhatsApp credit auto-convert) are on every plan
 // too (owner, 2026-12-15). whatsapp_inbox_archive (the backup to the business's Google Drive)
-// joins them once a first backup has worked.
-var universalFeatures = []string{"custom_branding", "birthday_greetings", "whatsapp_credit_auto_convert"}
+// joins them once a first backup has worked. The business's Year in Review is on every plan too
+// (owner, 2026-12-24).
+var universalFeatures = []string{"custom_branding", "birthday_greetings", "whatsapp_credit_auto_convert", "year_recap"}
+
+// withContactsFeatures come with contact_management: sending customers their own year in review
+// needs the contacts and their consent (owner, 2026-12-24).
+var withContactsFeatures = []string{"customer_year_recap"}
+
+// planFeatureCodes is a plan's own codes plus universalFeatures, and withContactsFeatures when the
+// plan has contact_management, without duplicates.
+func planFeatureCodes(featureCodes []string) []string {
+	seen := make(map[string]bool, len(featureCodes)+len(universalFeatures)+len(withContactsFeatures))
+	merged := make([]string, 0, len(featureCodes)+len(universalFeatures)+len(withContactsFeatures))
+	add := func(codes []string) {
+		for _, c := range codes {
+			if !seen[c] {
+				seen[c] = true
+				merged = append(merged, c)
+			}
+		}
+	}
+	add(featureCodes)
+	add(universalFeatures)
+	if seen["contact_management"] {
+		add(withContactsFeatures)
+	}
+	return merged
+}
 
 func seedPlanFeatures(ctx context.Context, tx *ent.Tx, planID uuid.UUID, featureCodes []string) error {
-	// Merge universal features (deduplicated) then convert to featureDefs
-	seen := make(map[string]bool, len(featureCodes)+len(universalFeatures))
-	merged := make([]string, 0, len(featureCodes)+len(universalFeatures))
-	for _, c := range featureCodes {
-		if !seen[c] {
-			seen[c] = true
-			merged = append(merged, c)
-		}
-	}
-	for _, c := range universalFeatures {
-		if !seen[c] {
-			seen[c] = true
-			merged = append(merged, c)
-		}
-	}
-
+	merged := planFeatureCodes(featureCodes)
 	defs := make([]featureDef, len(merged))
 	for i, code := range merged {
 		defs[i] = featureDef{code: code}

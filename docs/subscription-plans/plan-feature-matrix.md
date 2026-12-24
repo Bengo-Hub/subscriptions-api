@@ -144,6 +144,12 @@ intentionally NOT part of this schedule — a PowerSuite one-time tenant only ev
 
 \* family variances below.
 
+Year in Review (2026-12-24): `year_recap`, the business and staff year in review, is on every plan
+with the other universal features. `customer_year_recap`, sending each consented customer their own
+recap, comes with `contact_management` on every plan that has it. Both are marketflow-tagged. The
+Truload transporter plans seed their own feature list and carry neither, like the other universal
+features.
+
 Budgets, planning and BI gating (decided 2026-09-27): treasury budgets gate on the ERP code
 `budgeting` (T3, and every ERP plan that grants it); the Planning module (13-week cash forecast,
 rolling forecast, scenarios) gates on `financial_planning` and the BI decision reports on

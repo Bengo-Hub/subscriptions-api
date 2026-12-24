@@ -373,6 +373,12 @@ var featureCatalog = mergeSharedCodes(func() []catalogEntry {
 		feat("contact_management", marketflow, "CRM", "CRM Contact Management"),
 		// Birthdays on contacts (owner, 2026-12-15): granted with contact_management on every plan.
 		feat("crm_birthdays", marketflow, "CRM", "Contact Birthdays"),
+		// Year in Review (owner, 2026-12-24): the business's own recap is on every plan through
+		// universalFeatures; the customer sends come with contact_management (seedPlanFeatures).
+		feat("year_recap", marketflow, "Insights", "Year in Review (owner and staff)").
+			described("The business and staff year in review in every app: totals, best days, top sellers. On every plan."),
+		feat("customer_year_recap", marketflow, "Insights", "Customer Year in Review sends").
+			described("Send each consented customer, guest, host or resident their own year in review by email, SMS or WhatsApp. Uses message credits."),
 		feat("lead_management", marketflow, "CRM", "Lead Management"),
 		feat("deal_pipeline", marketflow, "CRM", "Sales Deal Pipeline"),
 		feat("lead_scoring", marketflow, "CRM", "AI Lead Scoring"),
