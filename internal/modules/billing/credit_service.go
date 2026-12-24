@@ -376,7 +376,12 @@ func (s *CreditService) GetTransactions(ctx context.Context, tenantID uuid.UUID)
 
 // ensureWallet returns the existing credit wallet or creates one with default settings.
 func (s *CreditService) ensureWallet(ctx context.Context, tenantID uuid.UUID) (*ent.SubscriptionCredit, error) {
-	wallet, err := s.orm.SubscriptionCredit.Query().
+	return s.ensureWalletOn(ctx, s.orm, tenantID)
+}
+
+// ensureWalletOn is ensureWallet on client, which may be a transaction's (tx.Client()).
+func (s *CreditService) ensureWalletOn(ctx context.Context, client *ent.Client, tenantID uuid.UUID) (*ent.SubscriptionCredit, error) {
+	wallet, err := client.SubscriptionCredit.Query().
 		Where(subscriptioncredit.TenantIDEQ(tenantID)).
 		Only(ctx)
 	if err == nil {
@@ -390,7 +395,7 @@ func (s *CreditService) ensureWallet(ctx context.Context, tenantID uuid.UUID) (*
 	// EarnLoyaltyCredits always re-resolves the live loyaltyCashbackRate() at earn time, so an
 	// admin toggling the config takes effect immediately rather than only for wallets created
 	// after the change.
-	wallet, err = s.orm.SubscriptionCredit.Create().
+	wallet, err = client.SubscriptionCredit.Create().
 		SetTenantID(tenantID).
 		SetBalanceKes(0).
 		SetLifetimeEarnedKes(0).

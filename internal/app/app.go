@@ -441,6 +441,10 @@ func New(ctx context.Context) (*App, error) {
 		paymentConsumer.SetIdempotency(idemStore)
 	}
 
+	// auth-api's tenant merge: this service's step moves the merged business's billing records.
+	mergeSvc := tenantmerge.New(sqlDB, subscriptionSvc, billing.NewTokenWalletService(log, ormClient, sqlDB),
+		billing.NewCreditService(log, ormClient), log)
+
 	return &App{
 		cfg:                  cfg,
 		log:                  log,
@@ -455,7 +459,7 @@ func New(ctx context.Context) (*App, error) {
 		usageConsumer:        usageConsumer,
 		paymentConsumer:      paymentConsumer,
 		appPromotionConsumer: consumers.NewAppPromotionConsumer(log, billing.NewTokenWalletService(log, ormClient, sqlDB)),
-		mergeConsumer:        consumers.NewTenantMergeConsumer(log, tenantmerge.New(ormClient, subscriptionSvc, log)),
+		mergeConsumer:        consumers.NewTenantMergeConsumer(log, mergeSvc),
 		subscriptionSvc:      subscriptionSvc,
 		treasuryClient:       treasuryClient,
 		invoiceSvc:           invoiceSvc,

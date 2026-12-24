@@ -888,29 +888,9 @@ func (s *Service) CancelSubscription(ctx context.Context, in CancelInput) (*Subs
 		}
 	}()
 
-	update := tx.TenantSubscription.UpdateOneID(sub.ID).
-		SetStatus(tenantsubscription.StatusCANCELLED).
-		SetCancelledAt(now)
-	// A cancelled subscription keeps no running trial or waiting plan change.
-	if _, hasTrial := upgradeTrialOf(sub); hasTrial || sub.Metadata[MetaScheduledPlanChange] != nil {
-		meta := cloneMetadata(sub.Metadata)
-		delete(meta, MetaScheduledPlanChange)
-		if t, ok := upgradeTrialOf(sub); ok {
-			meta = withTrialClosed(meta, t, TrialOutcomeCancelled, now)
-		}
-		update.SetMetadata(meta)
-	}
-	if in.Reason != "" {
-		update.SetCancelReason(in.Reason)
-	}
-
-	sub, err = update.Save(ctx)
+	sub, err = s.closeSubscriptionTx(ctx, tx, sub, in.Reason, TrialOutcomeCancelled, "tenant_subscription_cancelled", now)
 	if err != nil {
-		return nil, fmt.Errorf("cancel subscription: %w", err)
-	}
-	// Add-ons end with the main subscription (and come back if it is renewed).
-	if err = s.SyncAddOnsWithMainTx(ctx, tx, sub); err != nil {
-		return nil, fmt.Errorf("sync add-ons: %w", err)
+		return nil, err
 	}
 
 	// The cancellation email names the plan and the date access ends.
@@ -929,18 +909,6 @@ func (s *Service) CancelSubscription(ctx context.Context, in CancelInput) (*Subs
 	}
 	s.writeOutboxEvent(ctx, tx, sub.TenantID, "subscription", sub.ID, "cancelled", cancelled)
 
-	// Cascade-suspend the tenant's email licenses in the same transaction —
-	// per plan Part 3E's bounded-context design, this belongs here (where the
-	// licensing business logic already lives), not in email-provisioner's
-	// dumb bridge. A direct in-transaction call, not a NATS round-trip to
-	// itself: subscriptions-api is both the publisher and the intended
-	// handler of this cascade, so looping it through NATS would just add
-	// latency and lose transactional atomicity for no benefit.
-	if err := s.cascadeSuspendEmailLicensesTx(ctx, tx, sub.TenantID, "tenant_subscription_cancelled"); err != nil {
-		s.log.Warn("cascade-suspend email licenses on cancellation failed",
-			zap.String("tenant_id", sub.TenantID.String()), zap.Error(err))
-	}
-
 	if err = tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit: %w", err)
 	}
@@ -953,6 +921,59 @@ func (s *Service) CancelSubscription(ctx context.Context, in CancelInput) (*Subs
 		Only(ctx)
 
 	return s.buildResult(sub, plan), nil
+}
+
+// closeSubscriptionTx is the part of closing a subscription that a cancellation and a tenant merge
+// share: status CANCELLED, no running trial or waiting plan change, add-ons ended with it, and its
+// assigned email licences suspended (suspendReason). The caller writes its own events.
+func (s *Service) closeSubscriptionTx(ctx context.Context, tx *ent.Tx, sub *ent.TenantSubscription, reason, trialOutcome, suspendReason string, now time.Time) (*ent.TenantSubscription, error) {
+	update := tx.TenantSubscription.UpdateOneID(sub.ID).
+		SetStatus(tenantsubscription.StatusCANCELLED).
+		SetCancelledAt(now)
+	if _, hasTrial := upgradeTrialOf(sub); hasTrial || sub.Metadata[MetaScheduledPlanChange] != nil {
+		meta := cloneMetadata(sub.Metadata)
+		delete(meta, MetaScheduledPlanChange)
+		if t, ok := upgradeTrialOf(sub); ok {
+			meta = withTrialClosed(meta, t, trialOutcome, now)
+		}
+		update.SetMetadata(meta)
+	}
+	if reason != "" {
+		update.SetCancelReason(reason)
+	}
+	sub, err := update.Save(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("cancel subscription: %w", err)
+	}
+	// Add-ons end with the main subscription (and come back if it is renewed).
+	if err := s.SyncAddOnsWithMainTx(ctx, tx, sub); err != nil {
+		return nil, fmt.Errorf("sync add-ons: %w", err)
+	}
+	// Suspending the licences in the same transaction belongs here, where the licensing logic
+	// lives (plan Part 3E), not in email-provisioner's bridge, which acts on the events.
+	if err := s.cascadeSuspendEmailLicensesTx(ctx, tx, sub, suspendReason); err != nil {
+		return nil, err
+	}
+	return sub, nil
+}
+
+// MergeCloseReason is the cancel reason of a subscription closed by a tenant merge.
+func MergeCloseReason(targetSlug string) string { return "Merged into " + targetSlug }
+
+// CloseForMergeTx closes S's subscription in a tenant merge's transaction. It sends no
+// cancellation email (S was not cancelled; it became an outlet of the target) and writes
+// tenant.subscription.updated so the other services re-read S's access. An already closed
+// subscription is left as it is. It returns whether it closed one.
+func (s *Service) CloseForMergeTx(ctx context.Context, tx *ent.Tx, sub *ent.TenantSubscription, targetSlug string) (*ent.TenantSubscription, bool, error) {
+	if sub.Status == tenantsubscription.StatusCANCELLED || sub.Status == tenantsubscription.StatusEXPIRED {
+		return sub, false, nil
+	}
+	sub, err := s.closeSubscriptionTx(ctx, tx, sub, MergeCloseReason(targetSlug), TrialOutcomeMerged, "tenant_merged", time.Now().UTC())
+	if err != nil {
+		return nil, false, err
+	}
+	s.emitSubscriptionUpdatedTx(ctx, tx, sub, "merged")
+	return sub, true, nil
 }
 
 // RenewSubscription renews an expired or cancelled subscription.
@@ -1521,14 +1542,17 @@ func (s *Service) emitSubscriptionUpdatedTx(ctx context.Context, tx *ent.Tx, sub
 	})
 }
 
-// cascadeSuspendEmailLicensesTx suspends every ASSIGNED EmailLicense for a
-// tenant inside tx, publishing email.license.suspended for each so
+// cascadeSuspendEmailLicensesTx suspends every ASSIGNED EmailLicense of the
+// subscription inside tx, publishing email.license.suspended for each so
 // email-provisioner's already-built consumer locks the corresponding
 // Stalwart mailboxes. Best-effort by design (see the caller) — a tenant with
 // no email licenses at all is the common case, not an error.
-func (s *Service) cascadeSuspendEmailLicensesTx(ctx context.Context, tx *ent.Tx, tenantID uuid.UUID, reason string) error {
+func (s *Service) cascadeSuspendEmailLicensesTx(ctx context.Context, tx *ent.Tx, sub *ent.TenantSubscription, reason string) error {
+	// Licences belong to the subscription, not the tenant id (until 2026-12-24 this filtered by the
+	// tenant id and so never matched).
+	tenantID := sub.TenantID
 	licenses, err := tx.EmailLicense.Query().
-		Where(emaillicense.TenantSubscriptionIDEQ(tenantID), emaillicense.StatusEQ("ASSIGNED")).
+		Where(emaillicense.TenantSubscriptionIDEQ(sub.ID), emaillicense.StatusEQ("ASSIGNED")).
 		All(ctx)
 	if err != nil {
 		return fmt.Errorf("query assigned email licenses: %w", err)
@@ -1965,7 +1989,19 @@ func (s *Service) WriteOutboxEventPublic(ctx context.Context, tx *ent.Tx, tenant
 	s.writeOutboxEvent(ctx, tx, tenantID, aggregateType, aggregateID, eventType, data)
 }
 
+// WriteOutboxEventTx is WriteOutboxEventPublic for a caller that must know the event was written,
+// such as an answer another service waits for.
+func (s *Service) WriteOutboxEventTx(ctx context.Context, tx *ent.Tx, tenantID uuid.UUID, aggregateType string, aggregateID uuid.UUID, eventType string, data map[string]any) error {
+	return writeOutboxRow(ctx, tx, tenantID, aggregateType, aggregateID, eventType, data)
+}
+
 func (s *Service) writeOutboxEvent(ctx context.Context, tx *ent.Tx, tenantID uuid.UUID, aggregateType string, aggregateID uuid.UUID, eventType string, data map[string]any) {
+	if err := writeOutboxRow(ctx, tx, tenantID, aggregateType, aggregateID, eventType, data); err != nil {
+		s.log.Warn("failed to write outbox event", zap.String("event_type", eventType), zap.Error(err))
+	}
+}
+
+func writeOutboxRow(ctx context.Context, tx *ent.Tx, tenantID uuid.UUID, aggregateType string, aggregateID uuid.UUID, eventType string, data map[string]any) error {
 	payload := map[string]any{
 		"id":             uuid.New().String(),
 		"tenant_id":      tenantID.String(),
@@ -1977,7 +2013,7 @@ func (s *Service) writeOutboxEvent(ctx context.Context, tx *ent.Tx, tenantID uui
 		"version":        "1.0",
 	}
 
-	if err := tx.OutboxEvent.Create().
+	return tx.OutboxEvent.Create().
 		SetTenantID(tenantID).
 		SetAggregateType(aggregateType).
 		SetAggregateID(aggregateID).
@@ -1985,7 +2021,5 @@ func (s *Service) writeOutboxEvent(ctx context.Context, tx *ent.Tx, tenantID uui
 		SetPayload(payload).
 		SetStatus("PENDING").
 		SetAttempts(0).
-		Exec(ctx); err != nil {
-		s.log.Warn("failed to write outbox event", zap.String("event_type", eventType), zap.Error(err))
-	}
+		Exec(ctx)
 }

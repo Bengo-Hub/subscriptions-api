@@ -173,6 +173,32 @@ api.Use(func(next http.Handler) http.Handler {
 
 **Events consumed by subscriptions-api from auth-api**:
 - `auth.tenant.created` → auto-assign Starter plan with 14-day trial to new tenant
+- `auth.tenant.merge.requested` → this service's step of a tenant merge (below)
+
+**Tenant merge (2026-12-24).** When auth merges one business (S) into another (T) as one more of
+its outlets, it asks every service on `auth.tenant.merge.requested` (durable and queue
+`subscription-service-tenant-merge`, stream `auth`). This service runs the `subscriptions` step in
+one transaction and answers `subscription.tenant.merge.completed` `{merge_id, service, rows}` or
+`.failed` `{merge_id, service, reason}`, aggregate id = merge id, tenant id = T. In that
+transaction:
+- S's bought credits on every service's bundle wallet, and the units S still owes, move to T's
+  wallets. T's balance pays what it owes first, as after any top-up. S's plan allowances stay with
+  S's plan.
+- S's loyalty credit moves to T.
+- S's STANDARD support agreements end, and their cycles not yet invoiced are waived. T keeps its
+  own. S's SPECIAL agreements move to T with every cycle not yet paid.
+- S's email domains join T's subscription and serve the outlet S became (`metadata.outlet_id`).
+  S's mailboxes join T's subscription to the same email product, or S's product subscription moves.
+- S's subscription closes (`CANCELLED`, reason "Merged into <T slug>") with no cancellation email,
+  and `tenant.subscription.updated` (direction `merged`) goes out.
+- Nothing is charged or refunded, and usage history stays on S.
+
+A redelivered request answers again with the recorded rows and moves nothing twice (S's
+subscription `metadata.merge`). A reason the owner must act on (T has no subscription) is
+answered failed at once; any other error retries with backoff and the last delivery answers
+failed, so auth shows it with a Retry. Design: auth-api
+`docs/superpowers/specs/2026-12-19-tenant-merge-design.md`; plan:
+`docs/superpowers/plans/2026-12-24-tenant-merge-subscriptions.md`.
 
 **S2S endpoint**:
 - `GET /api/v1/tenants/{tenant_id}/subscription` — Returns full subscription with features and limits. Called with `X-API-Key` header.
@@ -445,7 +471,8 @@ req.Header.Set("X-API-Key", os.Getenv("INTERNAL_SERVICE_KEY"))
 | `custom_addon.custom_addon.activated` | Custom add-on activated |
 | `email.license.*` | License assigned, unassigned, upgraded, suspended, reactivated or expired (email-provisioner) |
 | `email.billing.renewal_due` | Email licence renewal billed by pay link, including a failed saved-card charge (notifications-api emails the tenant) |
-| `tenant.subscription.updated` | Any plan change (consistent event on tenant aggregate) |
+| `tenant.subscription.updated` | Any plan change (consistent event on tenant aggregate); direction `merged` when a tenant merge closed the subscription |
+| `subscription.tenant.merge.completed`, `subscription.tenant.merge.failed` | This service's step of a tenant merge finished or failed (auth-api reads it) |
 | `tenant.purge` | Tenant data purge requested |
 
 **Event payload example** (`subscription.upgraded`):
@@ -473,6 +500,7 @@ req.Header.Set("X-API-Key", os.Getenv("INTERNAL_SERVICE_KEY"))
 | Subject | Action |
 |---------|--------|
 | `auth.tenant.created` | Auto-assign Starter plan with 14-day trial |
+| `auth.tenant.merge.requested` | Move the merged business's credits, agreements and email to the business it joined, close its subscription, answer auth (see Auth Service above) |
 | `treasury.payment.succeeded` | Activate subscription; with `reference_type=credit_purchase`, grant the SMS, WhatsApp or AI credit bundle or plan; after a subscription payment, grant checkout add-ons and renew recurring tiers |
 | `treasury.payment.failed` | Suspend/initiate dunning workflow |
 

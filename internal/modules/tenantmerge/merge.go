@@ -7,6 +7,7 @@ package tenantmerge
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/bengobox/subscription-service/internal/ent"
 	"github.com/bengobox/subscription-service/internal/ent/tenantsubscription"
+	"github.com/bengobox/subscription-service/internal/modules/billing"
 	"github.com/bengobox/subscription-service/internal/modules/subscriptions"
 )
 
@@ -95,13 +97,16 @@ type Result struct {
 
 // Service runs this service's merge step.
 type Service struct {
-	client *ent.Client
-	subs   *subscriptions.Service
-	log    *zap.Logger
+	db      *sql.DB
+	subs    *subscriptions.Service
+	wallets *billing.TokenWalletService
+	loyalty *billing.CreditService
+	log     *zap.Logger
 }
 
-func New(client *ent.Client, subs *subscriptions.Service, log *zap.Logger) *Service {
-	return &Service{client: client, subs: subs, log: log.Named("tenant-merge")}
+// New takes the database the ent client and billing's ledger share.
+func New(db *sql.DB, subs *subscriptions.Service, wallets *billing.TokenWalletService, loyalty *billing.CreditService, log *zap.Logger) *Service {
+	return &Service{db: db, subs: subs, wallets: wallets, loyalty: loyalty, log: log.Named("tenant-merge")}
 }
 
 // Handle runs the step in one transaction and writes the completed answer in it.
@@ -109,61 +114,104 @@ func (s *Service) Handle(ctx context.Context, req Request) (Result, error) {
 	if !req.Ours() {
 		return Result{Skipped: true}, nil
 	}
-	tx, err := s.client.Tx(ctx)
+	var res Result
+	err := s.inTx(ctx, func(sqlTx *sql.Tx, tx *ent.Tx) error {
+		var err error
+		res, err = s.handleTx(ctx, sqlTx, tx, req)
+		return err
+	})
 	if err != nil {
-		return Result{}, err
-	}
-	res, err := s.handleTx(ctx, tx, req)
-	if err != nil {
-		_ = tx.Rollback()
-		return Result{}, err
-	}
-	if err := tx.Commit(); err != nil {
 		return Result{}, err
 	}
 	return res, nil
 }
 
-func (s *Service) handleTx(ctx context.Context, tx *ent.Tx, req Request) (Result, error) {
+// inTx runs fn in one database transaction, seen both as *sql.Tx and as *ent.Tx.
+func (s *Service) inTx(ctx context.Context, fn func(*sql.Tx, *ent.Tx) error) error {
+	sqlTx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	tx, err := entTx(ctx, sqlTx)
+	if err == nil {
+		err = fn(sqlTx, tx)
+	}
+	if err != nil {
+		_ = sqlTx.Rollback()
+		return err
+	}
+	return sqlTx.Commit()
+}
+
+func (s *Service) handleTx(ctx context.Context, sqlTx *sql.Tx, tx *ent.Tx, req Request) (Result, error) {
 	sub, err := lockSourceSubscription(ctx, tx, req.SourceID)
 	if err != nil {
 		return Result{}, err
 	}
 	if rows, done := recorded(sub, req.MergeID); done {
-		s.answer(ctx, tx, req, answerCompleted, map[string]any{"rows": rows})
-		return Result{Rows: rows, Already: true}, nil
+		return Result{Rows: rows, Already: true}, s.answer(ctx, tx, req, answerCompleted, map[string]any{"rows": rows})
 	}
-	rows := 0
+	dst, err := targetSubscription(ctx, tx, req)
+	if err != nil {
+		return Result{}, err
+	}
+	now := time.Now().UTC()
+	mv := billing.MergeMove{From: req.SourceID, To: req.TargetID, MergeID: req.MergeID,
+		FromSlug: req.SourceSlug, ToSlug: req.TargetSlug}
+	rows, err := s.wallets.MoveForMergeTx(ctx, sqlTx, mv)
+	if err != nil {
+		return Result{}, err
+	}
+	for _, move := range []func() (int, error){
+		func() (int, error) { return s.loyalty.MoveForMergeTx(ctx, tx, mv) },
+		func() (int, error) { return moveAgreements(ctx, tx, req, dst, now) },
+		func() (int, error) {
+			if sub == nil {
+				return 0, nil
+			}
+			return moveEmail(ctx, tx, req, sub, dst)
+		},
+	} {
+		n, err := move()
+		if err != nil {
+			return Result{}, err
+		}
+		rows += n
+	}
 	if sub != nil {
+		closed, didClose, err := s.subs.CloseForMergeTx(ctx, tx, sub, slugOr(req.TargetSlug, req.TargetID))
+		if err != nil {
+			return Result{}, err
+		}
+		if didClose {
+			rows++
+		}
+		sub = closed
 		md := cloneMap(sub.Metadata)
 		md[metaMerge] = map[string]any{
 			"merge_id":    req.MergeID.String(),
 			"merged_into": req.TargetID.String(),
 			"rows":        rows,
-			"at":          time.Now().UTC().Format(time.RFC3339),
+			"at":          now.Format(time.RFC3339),
 		}
 		if err := tx.TenantSubscription.UpdateOneID(sub.ID).SetMetadata(md).Exec(ctx); err != nil {
 			return Result{}, err
 		}
 	}
-	s.answer(ctx, tx, req, answerCompleted, map[string]any{"rows": rows})
-	return Result{Rows: rows}, nil
+	return Result{Rows: rows}, s.answer(ctx, tx, req, answerCompleted, map[string]any{"rows": rows})
 }
 
 // Fail answers auth that the step failed, in a transaction of its own.
 func (s *Service) Fail(ctx context.Context, req Request, reason string) error {
-	tx, err := s.client.Tx(ctx)
-	if err != nil {
-		return err
-	}
-	s.answer(ctx, tx, req, answerFailed, map[string]any{"reason": reason})
-	return tx.Commit()
+	return s.inTx(ctx, func(_ *sql.Tx, tx *ent.Tx) error {
+		return s.answer(ctx, tx, req, answerFailed, map[string]any{"reason": reason})
+	})
 }
 
-func (s *Service) answer(ctx context.Context, tx *ent.Tx, req Request, event string, data map[string]any) {
+func (s *Service) answer(ctx context.Context, tx *ent.Tx, req Request, event string, data map[string]any) error {
 	data["merge_id"] = req.MergeID.String()
 	data["service"] = StepName
-	s.subs.WriteOutboxEventPublic(ctx, tx, req.TargetID, answerAggregate, req.MergeID, event, data)
+	return s.subs.WriteOutboxEventTx(ctx, tx, req.TargetID, answerAggregate, req.MergeID, event, data)
 }
 
 // lockSourceSubscription returns S's newest subscription, held to the end of the transaction so

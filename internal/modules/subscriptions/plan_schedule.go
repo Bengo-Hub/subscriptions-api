@@ -59,6 +59,8 @@ const (
 	TrialOutcomePaid            = "paid"
 	TrialOutcomePlanChanged     = "plan_changed"
 	TrialOutcomeCancelled       = "cancelled"
+	// TrialOutcomeMerged: the business merged into another, which closed its subscription.
+	TrialOutcomeMerged = "merged"
 )
 
 // UpgradeTrial is the running upgrade trial stored under MetaUpgradeTrial.

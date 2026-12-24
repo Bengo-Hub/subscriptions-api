@@ -62,8 +62,14 @@ Built 2026-12-24, with these changes from the text above:
 - Plan allowance wallets (`QuotaTag`) stay with S: they belong to S's plan, which closes.
 - Loyalty credit (`subscription_credits.balance_kes`) moves the same way, with a `manual_adjusted` transaction on each side described "Moved from <S slug> in a business merge" / "Moved to <T slug>".
 
-- [ ] Tests: S with 40 AI bundle credits, 20 allowance and 5 owed into T with no AI wallet gives T a bundle wallet of 40, owed 5, S bundle 0, S allowance still 20; a second call with the same merge id writes nothing (the keys are taken); loyalty 300 KES moves.
-- [ ] Implement, run the billing DB tests (build slot), commit `feat(merge): move bought credits and owed units to the target`.
+- [x] Tests: S with 40 AI bundle credits, 20 allowance and 5 owed into T with no AI wallet gives T a bundle wallet of 40, owed 5, S bundle 0, S allowance still 20; a second call with the same merge id writes nothing (the keys are taken); loyalty 300 KES moves.
+- [x] Implement, run the billing DB tests (build slot), commit `feat(merge): move bought credits and owed units to the target`.
+
+Built 2026-12-24, with these changes from the text above:
+- One merge transaction for ent and the ledger: `tenantmerge.entTx` builds an `*ent.Tx` over the handler's `*sql.Tx` (`txDriver`, whose own `Tx` is `dialect.NopTx`). The ent client has no hooks, so nothing is lost by the second client.
+- The moved credits are `adjustment` rows on both sides (`tenant_merge_out` / `tenant_merge_in`), and the owed units move as `adjustment` rows with `tokens 0` and `owed_delta` -n on S and +n on T, so the move never counts as T's use. Then `settleOwed` runs on T's wallet, as after any credit: T's balance pays what it owes first. So the test is S owing 3 AI credits (an ordinary short spend) and holding 40 SMS credits and a 20 allowance, T holding 10 AI credits: T ends with 40 SMS and 7 AI credits, nobody owes anything, the allowance stays on S, and a replay writes nothing. A balance and an owed amount on the same wallet cannot happen through the ledger, because any credit settles what is owed.
+- Loyalty: `CreditService.MoveForMergeTx` debits S only while the balance is still what it read (a conditional update), and does not raise T's `lifetime_earned_kes`. `ensureWallet` gained `ensureWalletOn(client)` so it runs on the transaction.
+- `subscriptions.WriteOutboxEventTx` returns the outbox error, so a lost answer fails the step instead of being only logged.
 
 ### Task 3: agreements, the subscription and email
 
@@ -76,8 +82,16 @@ Built 2026-12-24, with these changes from the text above:
 - Email: S's `tenant_email_domains` move to T's subscription with `outlet_id` = the request's `hq_outlet_id`. S's email licences move to T's email-hosting product subscription; when T has none, S's product subscription row moves to T.
 - Rows = agreements moved or ended + cycles + domains + licences + credit rows + 1 for the closed subscription.
 
-- [ ] Tests on the Nook shape: after `Handle`, S is CANCELLED with the reason, S's STANDARD agreement ENDED and T's untouched, no `subscription.cancelled` outbox row and one `tenant.subscription.updated`, a SPECIAL agreement and its pending cycle on T, a domain on T with the outlet, and the answer row's `rows`.
-- [ ] Implement, `go generate ./internal/ent`, migration and `atlas migrate hash` over LF copies, run the module tests (build slot), commit `feat(merge): close the source subscription and move agreements and email`.
+- [x] Tests on the Nook shape: after `Handle`, S is CANCELLED with the reason, S's STANDARD agreement ENDED and T's untouched, no `subscription.cancelled` outbox row and one `tenant.subscription.updated`, a SPECIAL agreement and its pending cycle on T, a domain on T with the outlet, and the answer row's `rows`.
+- [x] Implement, `go generate ./internal/ent`, migration and `atlas migrate hash` over LF copies, run the module tests (build slot), commit `feat(merge): close the source subscription and move agreements and email`.
+
+Built 2026-12-24, with these changes from the text above:
+- No migration: the domain's outlet is `metadata.outlet_id`, on the metadata the table already has (the standing rule prefers metadata to a new column). A domain that already names an outlet keeps it.
+- `CloseForMergeTx(ctx, tx, sub, targetSlug) (*ent.TenantSubscription, bool, error)` closes any status but CANCELLED and EXPIRED, including DORMANT, which `canTransition` does not allow for a cancellation. It and `CancelSubscription` share `closeSubscriptionTx`. The running upgrade trial closes with the new outcome `merged`.
+- The licence cascade now takes the subscription. Before this it filtered licences by the tenant id, so a cancellation never suspended any mailbox. A cascade error now fails the cancellation instead of being logged, because Postgres had already aborted the transaction by then.
+- S's STANDARD cycles not yet invoiced (`PENDING`) are waived, so the closed plan bills nothing more. Cycles already invoiced or overdue stay with S for the owner.
+- A target with no subscription is `ErrCannotMerge` (answered failed at once), checked before anything moves. Tests: `TestHandleClosesSource` (6 rows on the Nook shape) and `TestHandleNeedsTargetSubscription`.
+- Rows = credit and loyalty ledger rows + agreements ended or moved + cycles waived or moved + domains + mailboxes and product subscriptions moved + 1 for the closed subscription.
 
 ### Task 4: docs, full run, push
 
