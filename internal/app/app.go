@@ -40,6 +40,7 @@ import (
 	"github.com/bengobox/subscription-service/internal/modules/rbac"
 	"github.com/bengobox/subscription-service/internal/modules/subscriptions"
 	"github.com/bengobox/subscription-service/internal/modules/tenant"
+	"github.com/bengobox/subscription-service/internal/modules/tenantmerge"
 	"github.com/bengobox/subscription-service/internal/platform/database"
 	"github.com/bengobox/subscription-service/internal/platform/events"
 	"github.com/bengobox/subscription-service/internal/shared/logger"
@@ -59,6 +60,7 @@ type App struct {
 	usageConsumer        *consumers.UsageConsumer
 	paymentConsumer      *consumers.TreasuryPaymentConsumer
 	appPromotionConsumer *consumers.AppPromotionConsumer
+	mergeConsumer        *consumers.TenantMergeConsumer
 	subscriptionSvc      *subscriptions.Service
 	treasuryClient       *serviceclient.Client
 	invoiceSvc           *billing.InvoiceService
@@ -453,6 +455,7 @@ func New(ctx context.Context) (*App, error) {
 		usageConsumer:        usageConsumer,
 		paymentConsumer:      paymentConsumer,
 		appPromotionConsumer: consumers.NewAppPromotionConsumer(log, billing.NewTokenWalletService(log, ormClient, sqlDB)),
+		mergeConsumer:        consumers.NewTenantMergeConsumer(log, tenantmerge.New(ormClient, subscriptionSvc, log)),
 		subscriptionSvc:      subscriptionSvc,
 		treasuryClient:       treasuryClient,
 		invoiceSvc:           invoiceSvc,
@@ -576,6 +579,14 @@ func (a *App) Run(ctx context.Context) error {
 				}
 			}()
 			a.log.Info("outlet.created consumer started")
+
+			// auth-api's tenant merge asks each service to move its part (auth-api
+			// docs/integrations.md, "Merge events").
+			go func() {
+				if err := a.mergeConsumer.Start(ctx, js); err != nil {
+					a.log.Error("tenant merge consumer stopped", zap.Error(err))
+				}
+			}()
 		}
 	}
 
