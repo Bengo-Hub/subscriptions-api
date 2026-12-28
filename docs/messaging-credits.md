@@ -297,6 +297,10 @@ Every metered service in `billing/credit_services.go` (AI credits, eTIMS API tok
 - **Shared logic.** The crossing check, the event shape and the dedupe key come from shared-events `balancealert` (v0.11.0), which marketflow-ai also uses for the platform owner's provider balances. The `subscription` stream binds `billing.>`.
 - **Adding a service.** Register it in `credit_services.go` with a `Label` and a `Unit`; nothing else is needed for alerts.
 
+## Credits added (2026-12-28)
+
+`TokenWalletService.Credit` writes `billing.credits.added` to the outbox in the credit's own transaction, for every purchase, grant or adjustment that leaves the tenant with units to spend. The payload is `tenant_id`, `service` (the service code), `units` and `balance`. Refunds and monthly allowance resets are not announced. notifications-api uses it for `whatsapp_service`: customers who wrote on the shared WhatsApp number while the business had no credits are then answered.
+
 ## Notes for operators
 
 * Changing a price or a bundle size is a code change in the registry plus a release. Existing tenants keep the units

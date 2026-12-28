@@ -317,6 +317,29 @@ func TestCreditIsIdempotentPerKey(t *testing.T) {
 	}
 }
 
+// Bought or given credits are announced once, in the credit's own transaction; a refund is not.
+func TestCreditsAddedIsAnnouncedOncePerPurchase(t *testing.T) {
+	f := newLedgerFixture(t)
+	ctx := context.Background()
+	buy := CreditRequest{TenantID: f.tenantID, ServiceTag: ServiceWhatsAppUtility, Units: 100, Action: ledgerTopup, Key: "topup:wa"}
+	refund := CreditRequest{TenantID: f.tenantID, ServiceTag: ServiceWhatsAppUtility, Units: 1, Action: ledgerRefund, Key: "refund:wa"}
+	for _, req := range []CreditRequest{buy, buy, refund} {
+		if _, _, err := f.svc.Credit(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var n int
+	var service, units, balance string
+	if err := f.db.QueryRow(`SELECT count(*) OVER (), payload->'payload'->>'service', payload->'payload'->>'units', payload->'payload'->>'balance'
+		FROM outbox_events WHERE tenant_id = $1 AND aggregate_type = 'billing' AND event_type = 'credits.added'`, f.tenantID).
+		Scan(&n, &service, &units, &balance); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 || service != ServiceWhatsAppUtility || units != "100" || balance != "100" {
+		t.Fatalf("announced %d times: %s %s units, balance %s", n, service, units, balance)
+	}
+}
+
 func TestConcurrentSpendNeverOversells(t *testing.T) {
 	f := newLedgerFixture(t)
 	ctx := context.Background()

@@ -739,6 +739,9 @@ func (s *TokenWalletService) Credit(ctx context.Context, req CreditRequest) (new
 		if _, err := settleOwed(ctx, tx, req.TenantID, w, req.Key); err != nil {
 			return 0, false, err
 		}
+		if err := insertCreditsAdded(ctx, tx, req.TenantID, req.ServiceTag, req.Units, w.balance); err != nil {
+			return 0, false, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, false, fmt.Errorf("commit credit tx: %w", err)

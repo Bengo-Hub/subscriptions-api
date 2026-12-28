@@ -472,6 +472,7 @@ req.Header.Set("X-API-Key", os.Getenv("INTERNAL_SERVICE_KEY"))
 | `email.license.*` | License assigned, unassigned, upgraded, suspended, reactivated or expired (email-provisioner) |
 | `email.billing.renewal_due` | Email licence renewal billed by pay link, including a failed saved-card charge (notifications-api emails the tenant) |
 | `tenant.subscription.updated` | Any plan change (consistent event on tenant aggregate); direction `merged` when a tenant merge closed the subscription |
+| `billing.credits.added` | A tenant bought or was given credits for a metered service (`service`, `units`, `balance`); notifications-api answers the WhatsApp customers who waited for them |
 | `subscription.tenant.merge.completed`, `subscription.tenant.merge.failed` | This service's step of a tenant merge finished or failed (auth-api reads it) |
 | `tenant.purge` | Tenant data purge requested |
 

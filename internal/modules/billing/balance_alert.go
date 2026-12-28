@@ -262,7 +262,7 @@ func (s *TokenWalletService) balanceAlertFor(ctx context.Context, tx *sql.Tx, re
 }
 
 // insertOutboxEvent writes the full shared-events envelope to the outbox inside tx; the
-// poller publishes it to billing.balance.low.
+// poller publishes it to the event's own subject.
 func insertOutboxEvent(ctx context.Context, tx *sql.Tx, evt *events.Event) error {
 	env, err := evt.ToJSON()
 	if err != nil {
@@ -272,7 +272,7 @@ func insertOutboxEvent(ctx context.Context, tx *sql.Tx, evt *events.Event) error
 		INSERT INTO outbox_events (id, tenant_id, aggregate_type, aggregate_id, event_type, payload, status, attempts, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6::jsonb, 'PENDING', 0, now())`,
 		evt.ID, evt.TenantID, evt.AggregateType, evt.AggregateID, evt.EventType, string(env)); err != nil {
-		return fmt.Errorf("write balance alert outbox: %w", err)
+		return fmt.Errorf("write %s to the outbox: %w", evt.Subject(), err)
 	}
 	return nil
 }
