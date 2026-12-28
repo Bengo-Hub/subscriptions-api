@@ -56,7 +56,7 @@
 │            coupon, plan, service_charge, config, admin            │
 │                                                                   │
 │  Jobs:  renewal.go (expiry + renewal, hourly)                     │
-│  Consumers: payment_consumer  tenant_created  usage_consumer      │
+│  Consumers: payment_consumer  outlet_created  usage_consumer      │
 └──┬────────────────┬──────────────────────┬───────────────────────┘
    │                │                      │
    ▼                ▼                      ▼
@@ -106,36 +106,26 @@ PostgreSQL       Redis (counters)      NATS JetStream
 ## 3. New Tenant Auto-Provisioning
 
 ```
-[auth-api] tenant created
+[auth-api] tenant created (sign-up, or a platform owner or service creating one)
       │
-      │ publishes: auth.tenant.created
-      │   { tenant_id, slug, name }
+      │ auth.StartTrial: the plan chosen, else the use case's plan
+      │ POST /api/v1/subscription
+      │   { tenant_id, plan_code, trial_days: 14, tenant_slug, tenant_name }
       ▼
-[NATS JetStream]
+[subscriptions-api] service.CreateSubscription
       │
-      │ durable consumer: subscription-service-tenant-provisioner
-      ▼
-[TenantCreatedConsumer.handle()]
-      │
-      ├─ Looks up STARTER plan (DefaultStarterPlanCode = "STARTER")
-      │
-      └─ Calls service.CreateSubscription({
-              TenantID,
-              PlanCode:   "STARTER",
-              BundleCode: "delivery",
-              TrialDays:  14,
-         })
-              │
-              └─▶ TenantSubscription row created
-                    status = TRIAL
-                    trial_ends_at = now + 14 days
-                    current_period_end = trial_ends_at
+      └─▶ TenantSubscription row created
+            status = TRIAL
+            trial_ends_at = now + 14 days
+            current_period_end = trial_ends_at
 ```
 
-> **Status 2026-10-27:** this consumer creates nothing in practice. There is no bare `STARTER` plan
-> any more and it passes no T&C acceptance, so `CreateSubscription` refuses it; signups subscribe
-> through `POST /subscription` instead, and the seeded `subscriptions.trial_days` is never read.
-> Kept as an open item in `docs/upgrade-trials.md`.
+auth-api owns the trial. The plan per use case is `TrialPlan` in its `internal/services/usecase`
+catalogue. A failed call is kept on the tenant and tried again by auth-api's sweep every 15 minutes,
+with a growing wait and at most 8 times. A use case without a trial plan gets none, and the platform
+owner assigns one. This service does not listen to `auth.tenant.created`: the consumer that did asked
+for a `STARTER` plan that does not exist and never created anything (removed 2026-12-28). The seeded
+`subscriptions.trial_days` is never read.
 
 > **Frontend:** `/plans` page allows tenants to select a different plan at onboarding.
 > Selecting a plan calls `POST /subscription` with `{ plan_code, billing_cycle, tenant_id? }`.

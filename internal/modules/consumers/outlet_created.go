@@ -44,7 +44,7 @@ func NewOutletCreatedConsumer(log *zap.Logger, svc *subscriptions.Service) *Outl
 }
 
 // Start subscribes to auth.outlet.created via a NATS JetStream durable consumer. Blocks until ctx
-// is cancelled — intended to be run in a goroutine, mirroring TenantCreatedConsumer.Start exactly.
+// is cancelled, so it runs in a goroutine.
 func (c *OutletCreatedConsumer) Start(ctx context.Context, js nats.JetStreamContext) error {
 	eventslib.SubscribeQueueWithRebind(
 		c.log,
@@ -74,7 +74,7 @@ func (c *OutletCreatedConsumer) Start(ctx context.Context, js nats.JetStreamCont
 
 func (c *OutletCreatedConsumer) handle(ctx context.Context, msg *nats.Msg) error {
 	// shared-events nests business fields under `payload`; tenant_id is ALSO present at the
-	// envelope's top level (same double-nesting TenantCreatedConsumer already accounts for).
+	// envelope's top level.
 	var env struct {
 		TenantID uuid.UUID            `json:"tenant_id"`
 		Payload  outletCreatedPayload `json:"payload"`

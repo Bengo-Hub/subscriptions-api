@@ -172,7 +172,7 @@ api.Use(func(next http.Handler) http.Handler {
 2. When subscriptions-api emits a `tenant.subscription.updated` event (on any plan change), auth-api consumes it and marks cached tokens for re-issuance.
 
 **Events consumed by subscriptions-api from auth-api**:
-- `auth.tenant.created` → auto-assign Starter plan with 14-day trial to new tenant
+- `auth.outlet.created` → unlock the PowerSuite family a new outlet's use case needs
 - `auth.tenant.merge.requested` → this service's step of a tenant merge (below)
 
 **Tenant merge (2026-12-24).** When auth merges one business (S) into another (T) as one more of
@@ -500,7 +500,7 @@ req.Header.Set("X-API-Key", os.Getenv("INTERNAL_SERVICE_KEY"))
 
 | Subject | Action |
 |---------|--------|
-| `auth.tenant.created` | Auto-assign Starter plan with 14-day trial |
+| `auth.outlet.created` | Unlock the PowerSuite family a new outlet's use case needs. A new tenant's trial is not started from an event: auth-api calls `POST /subscription` (`docs/subscription-workflows.md`, section 3) |
 | `auth.tenant.merge.requested` | Move the merged business's credits, agreements and email to the business it joined, close its subscription, answer auth (see Auth Service above) |
 | `treasury.payment.succeeded` | Activate subscription; with `reference_type=credit_purchase`, grant the SMS, WhatsApp or AI credit bundle or plan; after a subscription payment, grant checkout add-ons and renew recurring tiers |
 | `treasury.payment.failed` | Suspend/initiate dunning workflow |

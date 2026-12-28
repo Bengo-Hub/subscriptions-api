@@ -604,7 +604,7 @@ The subscription service manages all subscription and licensing operations, prov
 - `subscription.entitlements_changed` - Refresh caches in all services
 
 **Inbound Events** (Consumed by Subscription Service):
-- `auth.tenant.created` - Auto-assign Starter plan to new tenant
+- `auth.outlet.created` - Unlock the PowerSuite family a new outlet's use case needs
 - `treasury.payment.succeeded` - Activate subscription after payment
 - `treasury.payment.failed` - Initiate dunning workflow
 - `treasury.invoice.created` - Link invoice_id to billing_event

@@ -55,7 +55,6 @@ type App struct {
 	events               *nats.Conn
 	orm                  *ent.Client
 	outboxPublisher      *eventslib.Publisher
-	tenantConsumer       *consumers.TenantCreatedConsumer
 	outletConsumer       *consumers.OutletCreatedConsumer
 	usageConsumer        *consumers.UsageConsumer
 	paymentConsumer      *consumers.TreasuryPaymentConsumer
@@ -454,7 +453,6 @@ func New(ctx context.Context) (*App, error) {
 		events:               natsConn,
 		orm:                  ormClient,
 		outboxPublisher:      outboxPublisher,
-		tenantConsumer:       consumers.NewTenantCreatedConsumer(log, subscriptionSvc),
 		outletConsumer:       consumers.NewOutletCreatedConsumer(log, subscriptionSvc),
 		usageConsumer:        usageConsumer,
 		paymentConsumer:      paymentConsumer,
@@ -547,19 +545,12 @@ func (a *App) Run(ctx context.Context) error {
 		jobs.StartProcessedEventsPruneJob(ctx, a.log, a.idemStore)
 	}
 
-	// Start auth.tenant.created consumer for auto-provisioning new tenants
-	if a.tenantConsumer != nil && a.events != nil {
+	// Start auth.app.promoted_to_production consumer (the app's token wallet).
+	if a.appPromotionConsumer != nil && a.events != nil {
 		js, err := a.events.JetStream()
 		if err != nil {
-			a.log.Warn("jetstream unavailable, tenant consumer not started", zap.Error(err))
+			a.log.Warn("jetstream unavailable, app promotion consumer not started", zap.Error(err))
 		} else {
-			go func() {
-				if err := a.tenantConsumer.Start(ctx, js); err != nil {
-					a.log.Error("tenant consumer stopped", zap.Error(err))
-				}
-			}()
-			a.log.Info("tenant.created consumer started")
-
 			go func() {
 				if err := a.appPromotionConsumer.Start(ctx, js); err != nil {
 					a.log.Error("app promotion consumer stopped", zap.Error(err))

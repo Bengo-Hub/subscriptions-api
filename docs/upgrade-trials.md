@@ -188,14 +188,8 @@ Errors refusing a trial come back as HTTP 409 `{error, reason}` with `reason` on
 
 ## Open items
 
-- `preferences/registry.go` in notifications-api has no entries yet for the four new templates.
-  Unregistered templates are delivered (fail open), so the emails go out; tenants just cannot switch
-  them off. Add them as ClassEssential once the parallel session's uncommitted change to that file
-  is committed.
-- The `auth.tenant.created` consumer (`consumers/tenant_created.go`) asks for a bare `STARTER` plan
-  that no longer exists and passes no T&C acceptance, so it never creates anything (signups go
-  through `POST /subscription` instead), and `subscriptions.trial_days` is seeded but never read.
-  Decide whether to remove the consumer or point it at a real plan.
+- `subscriptions.trial_days` is seeded but never read: auth-api sends 14 days with each trial. (The
+  `auth.tenant.created` consumer that asked for a missing `STARTER` plan was removed 2026-12-28.)
 - Since 2026-11-14 a tenant's downgrade waits for the renewal date, so no credit for unused time is
   needed. A platform owner's immediate downgrade still gives no credit.
 - A plan paid early at checkout still waits for the renewal date even when it is an upgrade.

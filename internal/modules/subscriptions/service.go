@@ -77,9 +77,9 @@ type CreateInput struct {
 	// BillingCycle is the tenant's chosen billing period (MONTHLY/SEMI_ANNUAL/ANNUAL).
 	// Empty defaults to the plan's cycle. SEMI_ANNUAL/ANNUAL waive the one-time setup fee.
 	BillingCycle string `json:"billing_cycle,omitempty"`
-	// TenantSlug/TenantName let the creator (auth-api S2S at signup, or the
-	// auth.tenant.created consumer) seed the local tenant projection on demand,
-	// avoiding an FK violation when the async tenant sync has not run yet.
+	// TenantSlug/TenantName let the creator (auth-api S2S when a tenant is created) seed the
+	// local tenant projection on demand, avoiding an FK violation when the async tenant sync
+	// has not run yet.
 	TenantSlug string `json:"tenant_slug,omitempty"`
 	TenantName string `json:"tenant_name,omitempty"`
 	// Terms & Conditions acceptance — required for tenant self-serve subscribe. The UI sends

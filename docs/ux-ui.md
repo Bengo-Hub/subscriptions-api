@@ -87,7 +87,7 @@ GET /tenants/{tenant_id}/features/{feature_code}/check
 
 ### 3. Auto-Provisioning on Tenant Creation
 
-When `auth.tenant.created` fires on NATS, the subscription-api automatically provisions a **Starter plan with 14-day trial**. No manual API call needed.
+When auth-api creates a tenant it starts a **14-day trial** here, on the plan chosen at sign-up or else the use case's plan. No manual API call needed.
 
 If you need to provision manually (e.g., for testing):
 
@@ -96,8 +96,7 @@ POST /tenants/{tenant_id}/subscription
 Content-Type: application/json
 
 {
-  "plan_code": "STARTER",
-  "bundle_code": "delivery",
+  "plan_code": "POWERSUITE_HOSP_BASIC",
   "trial_days": 14
 }
 ```
@@ -258,7 +257,7 @@ All events include envelope: `id`, `tenant_id`, `aggregate_type`, `aggregate_id`
 
 | Subject | Handler |
 |---------|---------|
-| `auth.tenant.created` | Auto-provision Starter plan with trial |
+| `auth.outlet.created` | Unlock the PowerSuite family a new outlet's use case needs |
 | `treasury.payment.succeeded` | Activate subscription |
 | `treasury.payment.failed` | Suspend subscription |
 

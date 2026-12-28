@@ -12,14 +12,14 @@ import (
 
 func TestSettleMsgAcksSuccess(t *testing.T) {
 	m := &fakePaymentMsg{delivered: 1}
-	settleMsg(zap.NewNop(), m, AuthTenantCreatedSubject, "ev-1", nil)
+	settleMsg(zap.NewNop(), m, AuthOutletCreatedSubject, "ev-1", nil)
 	if m.acks != 1 || len(m.naks) != 0 {
 		t.Fatalf("acks %d naks %d", m.acks, len(m.naks))
 	}
 }
 
 func TestSettleMsgNaksWithGrowingCappedDelay(t *testing.T) {
-	for _, subject := range []string{AuthAppPromotedSubject, AuthOutletCreatedSubject, AuthTenantCreatedSubject, "pos.sale.finalized"} {
+	for _, subject := range []string{AuthAppPromotedSubject, AuthOutletCreatedSubject, "pos.sale.finalized"} {
 		var prev time.Duration
 		for attempt := uint64(1); attempt <= consumerMaxDeliver; attempt++ {
 			m := &fakePaymentMsg{delivered: attempt}
@@ -60,7 +60,7 @@ func TestSettleMsgLastAttemptLogsGiveUp(t *testing.T) {
 func TestSettleMsgEarlierAttemptIsNotGiveUp(t *testing.T) {
 	core, logs := observer.New(zapcore.ErrorLevel)
 	m := &fakePaymentMsg{delivered: consumerMaxDeliver - 1}
-	settleMsg(zap.New(core), m, AuthTenantCreatedSubject, "ev-7", errors.New("db down"))
+	settleMsg(zap.New(core), m, AuthOutletCreatedSubject, "ev-7", errors.New("db down"))
 	if n := len(logs.FilterMessageSnippet("last attempt").All()); n != 0 {
 		t.Fatalf("attempt %d logged a give-up", consumerMaxDeliver-1)
 	}

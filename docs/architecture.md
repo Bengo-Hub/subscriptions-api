@@ -205,7 +205,7 @@ The `tenant.subscription.updated` event is emitted on **every** plan change (upg
 
 | Subject | Action |
 |---------|--------|
-| `auth.tenant.created` | Auto-assign Starter plan with 14-day trial |
+| `auth.outlet.created` | Unlock the PowerSuite family a new outlet's use case needs |
 | `treasury.payment.succeeded` | Activate subscription |
 | `treasury.payment.failed` | Suspend/initiate dunning |
 

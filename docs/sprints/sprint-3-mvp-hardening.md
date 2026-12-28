@@ -39,7 +39,7 @@ Sprints 1-2 delivered the database schema, seed data, CRUD endpoints, state mach
 - [x] Idempotency: CreateSubscription returns gracefully on duplicate
 - [x] Durable consumer name: `subscription-service-tenant-provisioner`, MaxDeliver 5
 - [x] Wired in `app.go` `Run()` alongside outbox publisher
-- [ ] Test with manual NATS publish — pending smoke test
+- [x] Removed 2026-12-28: it asked for a `STARTER` plan that does not exist. auth-api starts every trial through `POST /subscription`
 
 #### 4. Atlas Migration Transition
 - [ ] Install Atlas CLI in Dockerfile and CI
@@ -87,7 +87,6 @@ Sprints 1-2 delivered the database schema, seed data, CRUD endpoints, state mach
 - [ ] All P0 items completed and deployed to staging
 - [ ] Feature gate caching verified: < 10ms p95 on cached checks
 - [ ] JWT claims enrichment verified end-to-end with auth-service
-- [ ] `auth.tenant.created` consumer tested with NATS publish
 - [ ] Atlas migration running in CI/CD pipeline
 - [ ] No regressions: existing endpoints return same response shape
 - [ ] `go build ./...` and `go test ./...` pass
