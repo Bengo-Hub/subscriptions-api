@@ -107,6 +107,7 @@ func New(
 			// Public price list for SMS, WhatsApp and AI credits (pricing pages, docs).
 			r.Get("/credits/catalog", creditsHandler.Catalog)
 			r.Get("/s2s/credits/{service}/check", creditsHandler.Check)
+			r.Get("/s2s/credits/{service}/holders", creditsHandler.Holders)
 			r.Post("/s2s/credits/{service}/consume", creditsHandler.Consume)
 			r.Post("/s2s/credits/{service}/refund", creditsHandler.Refund)
 			// A bundle bought by an M-Pesa prompt to a phone, after the person's tap (MarketFlow WhatsApp).

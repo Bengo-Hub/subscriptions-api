@@ -507,6 +507,35 @@ func (h *CreditsHandler) Check(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, dec)
 }
 
+// Holders godoc
+// @Summary Tenants with credits left for a service (S2S)
+// @Description For notifications-api, which gives people on the shared WhatsApp number to the businesses that can answer, in turn. A WhatsApp category counts credits of every category. Ask check before relying on one tenant.
+// @Tags Credits
+// @Produce json
+// @Security ApiKeyAuth
+// @Param service path string true "sms, whatsapp_marketing, whatsapp_utility, whatsapp_authentication, whatsapp_service or ai_credits"
+// @Success 200 {object} map[string][]string
+// @Failure 400 {object} map[string]string
+// @Failure 401 {object} map[string]string
+// @Router /s2s/credits/{service}/holders [get]
+func (h *CreditsHandler) Holders(w http.ResponseWriter, r *http.Request) {
+	if !h.isService(r) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "service key required"})
+		return
+	}
+	ids, err := h.svc.Holders(r.Context(), chi.URLParam(r, "service"))
+	if errors.Is(err, credits.ErrUnknownService) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err != nil {
+		h.log.Error("credit holders failed", zap.Error(err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to list credit holders"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tenant_ids": ids})
+}
+
 // WhatsAppUsage godoc
 // @Summary WhatsApp credits bought and spent per tenant and category (S2S)
 // @Description For notifications-api's platform cost report: per tenant and WhatsApp credit wallet, credits bought and the KES paid for them, credits spent net of refunds, overage KES and an estimate of the revenue the spent credits earned, for whole UTC days from and to (inclusive, at most 366 days). The retired tiers' shared allowance is its own line (whatsapp_quota).

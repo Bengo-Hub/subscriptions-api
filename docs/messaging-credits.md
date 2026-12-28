@@ -142,6 +142,9 @@ Code: `internal/modules/billing/credit_owed.go`; tests in `credit_owed_db_test.g
 Service to service, with the internal service key:
 
 * `GET /api/v1/s2s/credits/{service}/check` asks without recording anything.
+* `GET /api/v1/s2s/credits/{service}/holders` lists the tenants with credits left (`tenant_ids`); any WhatsApp category
+  counts for all of them. notifications-api uses it to give people on the shared WhatsApp number to businesses in turn,
+  and still asks `check` for the one it picks.
 * `POST /api/v1/s2s/credits/{service}/consume` spends units. Always send a stable `key` for the send attempt. The answer
   is 200 with `allowed` true or false and a `reason`. A 5xx means unknown, and the caller must not send.
 * `POST /api/v1/s2s/credits/{service}/refund` reverses a spend by `consume_key` when the provider rejected it.
