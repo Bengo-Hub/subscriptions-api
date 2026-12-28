@@ -218,7 +218,14 @@ func (s *Service) grantSettledIntent(ctx context.Context, tenantID, intentID uui
 	if paid.Amount+0.005 < offer.PriceKES {
 		return fmt.Errorf("payment intent %s paid KES %.2f, less than the KES %.2f %s", intentID, paid.Amount, offer.PriceKES, offer.Label)
 	}
-	return s.Grant(ctx, tenantID, offer, 1, "intent:"+intentID.String(), intentID)
+	key := "intent:" + intentID.String()
+	if err := s.Grant(ctx, tenantID, offer, 1, key, intentID); err != nil {
+		return err
+	}
+	if auto, _ := paid.Metadata[metaAutoTopup].(bool); !auto {
+		s.spreadPurchase(ctx, tenantID, offer, key)
+	}
+	return nil
 }
 
 // Grant applies an offer to a tenant: bundles add units, tiers activate the service for months
@@ -369,6 +376,11 @@ func addonResolver(s *Service) subscriptions.AddonResolver {
 	}
 }
 
+// addonGrantKey is the idempotency key of the add-on at position i of a checkout.
+func addonGrantKey(intentID uuid.UUID, i int) string {
+	return fmt.Sprintf("intent:%s:%d", intentID, i)
+}
+
 // FulfilCheckoutAddons grants the credit add-ons bought with a plan checkout. The selection is
 // read from the subscription metadata bound to the intent at checkout, and applies only when the
 // paying intent matches, so invoice payments and stale checkouts never grant anything. Each
@@ -383,6 +395,7 @@ func (s *Service) FulfilCheckoutAddons(ctx context.Context, tenantID, intentID u
 		return nil
 	}
 	raw, _ := pending["addons"].([]any)
+	granted := make([]PurchaseOffer, 0, len(raw))
 	for i, item := range raw {
 		m, _ := item.(map[string]any)
 		service, _ := m["service"].(string)
@@ -396,9 +409,14 @@ func (s *Service) FulfilCheckoutAddons(ctx context.Context, tenantID, intentID u
 		if err != nil {
 			return err
 		}
-		if err := s.Grant(ctx, tenantID, offer, months, fmt.Sprintf("intent:%s:%d", intentID, i), intentID); err != nil {
+		if err := s.Grant(ctx, tenantID, offer, months, addonGrantKey(intentID, i), intentID); err != nil {
 			return err
 		}
+		granted = append(granted, offer)
+	}
+	// Only once every add-on is in, so a kind bought in the same checkout is not filled as well.
+	for i, offer := range granted {
+		s.spreadPurchase(ctx, tenantID, offer, addonGrantKey(intentID, i))
 	}
 	meta := make(map[string]any, len(sub.Metadata))
 	for k, v := range sub.Metadata {

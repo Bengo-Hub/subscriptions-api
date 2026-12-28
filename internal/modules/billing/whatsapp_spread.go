@@ -116,6 +116,35 @@ func PlanWhatsAppSpread(balances, used map[string]int64, pol SpreadPolicy) ([]Wh
 	return moves, targetUnits, nil
 }
 
+// PlanPurchaseSpread returns the moves that share a bundle just bought in one category with the
+// others: each category below its floor is filled up to it, in the policy's order. At most half of
+// the bought credits move, so the category the buyer chose always keeps the larger part, and a
+// category at or above its floor gets nothing. balances already include the bought units.
+func PlanPurchaseSpread(balances map[string]int64, bought string, units int64, pol SpreadPolicy) ([]WhatsAppMove, error) {
+	order := pol.FloorOrder
+	if len(order) == 0 {
+		order = DefaultSpreadFloorOrder
+	}
+	budget := min(units, balances[bought]) / 2
+	var moves []WhatsAppMove
+	for _, c := range order {
+		missing := pol.Floors[c] - balances[c]
+		if c == bought || missing <= 0 {
+			continue
+		}
+		mv, ok, err := roundDownMove(bought, c, budget, missing)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		moves = append(moves, mv)
+		budget -= mv.FromUnits
+	}
+	return moves, nil
+}
+
 // sortedByValue lists the categories with positive units, largest KES value first.
 func sortedByValue(units map[string]int64) []string {
 	out := make([]string, 0, len(units))

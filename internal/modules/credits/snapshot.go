@@ -50,6 +50,9 @@ type ServiceSnapshot struct {
 	// OwedUnits is what finished work cost beyond the balance (the short balance rule, decision
 	// 267); the next purchase or grant pays it first. Always 0 for services that cannot be owed.
 	OwedUnits int64 `json:"owed_units"`
+	// StartingUnits is what a purchase of another WhatsApp kind fills this kind up to
+	// (spreadPurchase). Absent for other services and for a tenant with auto-convert off.
+	StartingUnits int64 `json:"starting_units,omitempty"`
 }
 
 // CatalogEntry is the public price list of one credit service.
@@ -114,6 +117,9 @@ func (s *Service) Snapshot(ctx context.Context, tenantID uuid.UUID, spec billing
 		Service: spec.Code, Label: spec.Label, Group: spec.Group, Name: spec.Name, MetaCategory: spec.MetaCategory,
 		Explainer: spec.Explainer, Exempt: cov.Exempt, Covered: cov.Covered, Reason: cov.Reason, Available: true,
 		Unlimited: cov.Unlimited, UnitPriceKES: spec.UnitPriceKES, Bundles: spec.OfferedBundles(), Tiers: spec.OfferedTiers(),
+	}
+	if spec.Group == billing.GroupWhatsApp && s.AutoConvertEnabled(ctx, tenantID) {
+		snap.StartingUnits = purchaseSpreadPolicy.Floors[spec.Code]
 	}
 	if cov.Reason == ReasonServiceUnavailable {
 		// Switched off at platform level: shown greyed, with nothing to buy.

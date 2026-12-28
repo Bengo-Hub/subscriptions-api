@@ -71,6 +71,14 @@ credits from X (KES V)". Neither counts as use, a purchase or a grant in any rep
   nothing and returns the plan), `key` (default `whatsapp-spread-2026-12`, one rebalance per tenant under
   `<key>:<tenant id>`, so a repeat moves nothing twice), `days`, `service_floor`, `authentication_floor`,
   `marketing_floor`. With apply the plan is worked out again on the locked balances.
+* **Spread at purchase (2026-12-28).** A paid bundle of one kind also fills the kinds that have run short, whichever
+  page it was bought on: replies, sign-in codes and order updates up to 20, promotions up to 50. At most half of the
+  bought credits move, so the buyer's kind keeps the larger part, and a kind already at its amount gets nothing. The
+  amounts are sent to the pages as `starting_units` on `GET /api/v1/credits`. Not spread: a split purchase (its buyer
+  chose the lines), an automatic top-up, a kind with auto top-up on (less in it could set off another card charge), a
+  platform grant, and any tenant with auto-convert off. It runs after the grant under `<grant key>:spread`, so a
+  repeated payment event moves nothing twice, and a failure is logged and never fails the purchase. Code:
+  `credits/whatsapp_purchase_spread.go`, `billing.PlanPurchaseSpread`.
 
 The price list is public at `GET /api/v1/credits/catalog`. The registry is `internal/modules/billing/credit_services.go`.
 Adding a credit product means adding one entry there.
@@ -302,7 +310,7 @@ Every metered service in `billing/credit_services.go` (AI credits, eTIMS API tok
 
 ## Credits added (2026-12-28)
 
-`TokenWalletService.Credit` writes `billing.credits.added` to the outbox in the credit's own transaction, for every purchase, grant or adjustment that leaves the tenant with units to spend. The payload is `tenant_id`, `service` (the service code), `units` and `balance`. Refunds and monthly allowance resets are not announced. notifications-api uses it for `whatsapp_service`: customers who wrote on the shared WhatsApp number while the business had no credits are then answered.
+`TokenWalletService.Credit` writes `billing.credits.added` to the outbox in the credit's own transaction, for every purchase, grant or adjustment that leaves the tenant with units to spend. The payload is `tenant_id`, `service` (the service code), `units` and `balance`. Refunds and monthly allowance resets are not announced. notifications-api uses it for every WhatsApp kind that can pay for a reply: customers who wrote while the business had no credits are then answered.
 
 ## Notes for operators
 

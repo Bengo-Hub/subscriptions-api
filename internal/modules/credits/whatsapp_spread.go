@@ -25,8 +25,11 @@ const (
 	DefaultSpreadServiceFloor   = 20
 	DefaultSpreadAuthFloor      = 20
 	DefaultSpreadMarketingFloor = 50
-	DefaultSpreadKey            = "whatsapp-spread-2026-12"
-	maxSpreadDays               = 366
+	// DefaultSpreadUtilityFloor applies to a purchase only: the one-off spread was made when
+	// every tenant already held order updates.
+	DefaultSpreadUtilityFloor = 20
+	DefaultSpreadKey          = "whatsapp-spread-2026-12"
+	maxSpreadDays             = 366
 )
 
 // SpreadParams are the inputs of SpreadWhatsApp. Zero values take the defaults.
