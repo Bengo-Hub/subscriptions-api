@@ -188,6 +188,7 @@ NATS stream: `subscription` (listens on `subscription.*`). Subject format: `{agg
 | `subscription.subscription.payment_required` | subscription | subscription.payment_required | Treasury payment failed |
 | `subscription.subscription.renewal_initiated` | subscription | subscription.renewal_initiated | Saved-card charge of the renewal invoice attempted |
 | `subscription.addon.purchased` | subscription | addon.purchased | Tenant purchased an add-on feature |
+| `subscription.agreement_accepted` | subscription | agreement_accepted | An admin of the company accepted its plan agreement |
 | `tenant.subscription.updated` | tenant | subscription.updated | Any plan change (consistent event for all downstream) |
 
 The `tenant.subscription.updated` event is emitted on **every** plan change (upgrade or downgrade) on the `tenant` aggregate. Downstream services (e.g. auth-api) subscribe to this to invalidate cached JWT claims and reissue tokens with updated subscription fields.
@@ -200,6 +201,7 @@ The `tenant.subscription.updated` event is emitted on **every** plan change (upg
 |-----|----------|-------|
 | **Expiry Job** | Every 1h | Queries `ACTIVE` subscriptions where `current_period_end < NOW()`. Sets each to `EXPIRED`, publishes `subscription.expired`, invalidates cache. |
 | **Renewal Job** | Every 1h (offset 30m) | Queries `ACTIVE` subscriptions expiring within 24h. Free plans (`base_price == 0`): extends period directly, publishes `subscription.renewed`. Paid plans with a saved card (`metadata.paystack_auth_code`): ensures the period's invoice exists (`InvoiceService.GenerateAndSend`, idempotent) and charges its outstanding amount to the card through the same subscription intent the pay link uses (`POST /api/v1/s2s/{billed tenant}/payments/intents/charge-saved-card`, reference `SUB-...-C{yymmdd}`, one attempt per invoice per day), then publishes `subscription.renewal_initiated`. The payment.succeeded event renews the subscription here, and treasury settles the invoice named in `metadata.invoice_id`. Pay-link references are per invoice (they were per subscription, so later cycles reused the first cycle's paid intent). Without a saved card the emailed invoice link is the way to pay. (Until 2026-09-28 this job posted to a treasury route that did not exist, so paid renewals never charged.) |
+| **Agreement Mail Job** (`internal/jobs/agreement_mail.go`) | Every 15m | Sends the copies of accepted plan agreements that failed right after the acceptance, at most 5 tries for each. |
 
 ### Inbound (Consumed from NATS)
 
@@ -260,6 +262,11 @@ All routes under `/api/v1` (plus health at root `/healthz` and `/readyz`):
 | GET | `/api/v1/subscription/settings` | Yes | Get subscription settings |
 | PUT | `/api/v1/subscription/settings` | Yes | Update subscription settings |
 | GET | `/api/v1/billing` | Yes | Get billing summary |
+| **Plan agreement (see [subscription-workflows.md](subscription-workflows.md) section 23)** | | | |
+| GET | `/api/v1/subscription/agreement/state` | Yes | Whether the company still has to accept, and why |
+| GET | `/api/v1/subscription/agreement`, `/agreement/pdf` | Yes (company admin or PO) | The agreement to read, or its PDF. `plan_code` and `billing_cycle` ask for a plan about to be bought |
+| POST | `/api/v1/subscription/agreement/accept` | Yes (company admin) | Accept the agreement that was read |
+| GET | `/api/v1/subscription/agreements`, `/agreements/{id}/pdf` | Yes (company admin or PO) | Accepted agreements and their PDFs |
 | **S2S / Cross-Tenant** | | | |
 | GET | `/api/v1/tenants/{tenant_id}/subscription` | Yes (S2S or PO) | Get subscription by tenant ID — used by auth-api for JWT enrichment |
 | GET | `/api/v1/tenants/{tenant_id}/subscriptions` | Yes | Per-service-tag subscription view — used by billing UI (auth-ui) |
@@ -296,6 +303,12 @@ All routes under `/api/v1` (plus health at root `/healthz` and `/readyz`):
 | POST | `/api/v1/admin/configs` | Yes (PO) | Create service config |
 | PUT | `/api/v1/admin/configs/{id}` | Yes (PO) | Update service config |
 | DELETE | `/api/v1/admin/configs/{id}` | Yes (PO) | Delete service config |
+| GET | `/api/v1/admin/agreements` | Yes (PO) | Every company that needs a plan agreement, filter `status` (waiting, accepted) and `search`, paged |
+| GET, PUT, DELETE | `/api/v1/admin/agreements/terms` | Yes (PO) | Read, publish or reset the general terms |
+| GET, PUT | `/api/v1/admin/agreements/provider` | Yes (PO) | Company details printed on every agreement |
+| GET | `/api/v1/admin/agreements/{id}/pdf` | Yes (PO) | PDF of an accepted agreement |
+| POST | `/api/v1/admin/agreements/{id}/send` | Yes (PO) | Email both copies again |
+| GET | `/api/v1/admin/tenants/{tenant_id}/agreement`, `/agreement/pdf`, `/agreements` | Yes (PO) | The agreement and the accepted ones of one company |
 
 **PO** = Platform Owner (tenant slug `codevertex`) only.
 

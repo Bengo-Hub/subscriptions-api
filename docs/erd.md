@@ -877,6 +877,32 @@ invoice, overdue and receivables scans, `(agreement_id, cycle_number)` unique.
 
 ---
 
+## Plan Agreements (Added December 2026)
+
+### plan_agreements
+
+One accepted plan agreement of a company, kept as evidence. A trigger (`KeepPlanAgreements` in
+`internal/ent/migrate/fixups.go`) refuses every deletion and every change, except of `tenant_id`
+(when a tenant gets another id from auth) and the `mail_*` columns. It outlives a purge of the tenant.
+
+| Column | Type | Notes |
+|---|---|---|
+| id | uuid PK | |
+| tenant_id | uuid | indexed with accepted_at |
+| tenant_subscription_id | uuid, nullable | empty when accepted before the first subscription |
+| source | varchar | dashboard, checkout |
+| terms_version | varchar | version of the general terms |
+| plan_id, plan_code, plan_name | uuid, varchar, varchar | main plan |
+| price, currency, billing_cycle | float, varchar, varchar | per month, or once for a licence |
+| document, document_sha256 | text, varchar | the agreement as JSON, exactly as shown, and its fingerprint |
+| pdf, pdf_sha256 | bytea, varchar | the PDF made at the acceptance |
+| accepted_by, signer_name, signer_title, signer_email | uuid, varchar | who accepted |
+| statement | text | the sentence the signer ticked |
+| accepted_at, ip_address, user_agent | timestamptz, varchar, text | when and from where |
+| mail_attempts, mail_next_at, mailed_at, mail_error | int, timestamptz, timestamptz, varchar | sending the copies; mail_next_at is indexed |
+
+---
+
 ## Credits ledger
 
 Rules and prices are in [messaging-credits.md](messaging-credits.md).

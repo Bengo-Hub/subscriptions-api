@@ -1106,3 +1106,35 @@ A website built for one client is a project: its build price is invoiced once in
 The support plan carries the metadata key `first_period_included`. The standard agreement then counts year one as settled and bills in advance: the first charge falls due on the first anniversary of the subscription and covers the year ahead. The invoice goes out 7 days before that date, and the usual reminders follow during the 7 days of grace. Every other support plan still bills in arrears.
 
 The plan opens no product. The tenant has the core services every tenant has (auth, subscriptions, notifications), and gains a service when it buys one, for example MarketFlow.
+
+## 23. Plan agreement (2026-12-30)
+
+An admin of a company reads the agreement for its plan in the dashboard (`/agreement`), downloads it as a PDF and accepts it. Code: `internal/modules/agreements`.
+
+### What the agreement contains
+
+1. The schedule, made from the company's own subscription: both parties, plan, price, billing period, dates, every charge, included features and limits. The charges come from `billing.RecurringCharges`, which reads the same functions as the renewal invoice, so the agreement and the bill always show the same price. A test compares the two.
+2. The general terms, one text with a version. The default is `DefaultTerms` in `internal/modules/subscriptions/terms.go`. A platform owner can publish another text, which is stored in `service_configs` (`subscriptions.general_terms`) with the date and time as its version. Deleting it brings the default back.
+3. The acceptance, after it is given.
+
+The provider's name, address and logo come from `subscriptions.agreement_provider` in `service_configs`, else from the `PROVIDER_*` variables, which have defaults.
+
+### Accepting
+
+`POST /subscription/agreement/accept` takes the fingerprint (SHA-256) of the text that was on the screen, full name, job title and the confirmation. The service builds the agreement again and refuses with 409 when the fingerprint is another one, because the plan, price or terms changed in the meantime.
+
+- Only the roles admin, owner and superuser of the company itself may accept. A platform owner can read every agreement and never accepts for a customer.
+- The row in `plan_agreements` keeps the exact document, both fingerprints, the finished PDF, plan, price, who accepted, when, internet address and browser. A database trigger refuses every later change or deletion.
+- The checkout page (`/subscribe`) accepts the agreement of the chosen plan the same way before it starts a trial or a payment (`source` = `checkout`).
+
+### When a company is asked again
+
+The agreement in force must have the terms version, the main plan and the price the company has now. When one of them changes, the state goes back to `waiting` with the reason `terms`, `plan` or `price`. Earlier agreements stay in the list. A checkout that was given up for another plan changes nothing. An add-on does not ask for a new agreement; it is accepted with the general terms when it is bought.
+
+### Copies by email
+
+Both sides get the PDF through notifications-api right after the acceptance: the signer and the billing email, and the platform's alert addresses (else the provider's own address). A failed email is tried again by a job, at most 5 times in all. After that a platform owner can send it again from the list. A PDF above 450 KB is sent as a link.
+
+### Open points
+
+- `POST /subscription` and `/subscription/initiate` do not yet require an agreement record. They still accept `terms_version` and `terms_accepted`, because the older dashboard sends only those.

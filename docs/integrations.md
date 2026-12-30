@@ -373,6 +373,13 @@ attempt, and `POST /api/v1/s2s/credits/{service}/refund` when the provider rejec
 `GET /api/v1/s2s/credits/{service}/check` for an early 402. A failing call means the answer is unknown and nothing is sent.
 Rules, prices and the ledger are described in [messaging-credits.md](messaging-credits.md).
 
+**Copies of accepted plan agreements** (subscriptions-api asks, notifications-api sends):
+
+`POST /api/v1/notifications/messages` with the template `shared/generic_notification`, the PDF as an attachment and an
+`Idempotency-Key` for each side, so a retry for one side never sends the other a second copy. The platform's addresses come
+from auth-api `GET /api/v1/s2s/platform-alert-settings`. The rules are in
+[subscription-workflows.md](subscription-workflows.md) section 23.
+
 ---
 
 ### Auth UI (Billing Tab)
@@ -468,6 +475,7 @@ req.Header.Set("X-API-Key", os.Getenv("INTERNAL_SERVICE_KEY"))
 | `subscription.dormancy.warning`, `subscription.dormancy.suspended` | Dormant tenant warned; suspended |
 | `subscription.tenant_activated` | Tenant activated on its first subscription |
 | `subscription.support_fee_invoice_generated`, `subscription.support_fee_grace_reminder`, `subscription.support_fee_overdue` | Support fee billing |
+| `subscription.agreement_accepted` | An admin accepted the plan agreement (`agreement_id`, `terms_version`, `plan_code`, `price`, `billing_cycle`, `accepted_at`, `document_sha256`) |
 | `custom_addon.custom_addon.activated` | Custom add-on activated |
 | `email.license.*` | License assigned, unassigned, upgraded, suspended, reactivated or expired (email-provisioner) |
 | `email.billing.renewal_due` | Email licence renewal billed by pay link, including a failed saved-card charge (notifications-api emails the tenant) |
