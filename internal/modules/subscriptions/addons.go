@@ -349,6 +349,7 @@ func SyncAddOnsWithMain(ctx context.Context, client *ent.Client, sub *ent.Tenant
 	if sub.TrialEndsAt != nil {
 		trialEnd = *sub.TrialEndsAt
 	}
+	inMain := mainPlanProducts(ctx, client, sub.PlanID)
 	changed := 0
 	for _, r := range rows {
 		meta := cloneMetadata(r.Metadata)
@@ -365,9 +366,11 @@ func SyncAddOnsWithMain(ctx context.Context, client *ent.Client, sub *ent.Tenant
 			delete(meta, MetaAddOnFollowedMain)
 			switch {
 			case metaBool(meta, MetaAddOnCancelAtPeriodEnd):
-				meta[MetaAddOnRetired] = addOnRetiredCancelled
-				meta[MetaAddOnRetiredAt] = now.Format(time.RFC3339)
-				upd.SetStatus(productsubscription.StatusInactive)
+				included, err := inMain(r.ProductCode)
+				if err != nil {
+					return changed, err
+				}
+				endAddOnRow(upd, meta, addOnRetiredCancelled, included, now)
 			case sub.Status == tenantsubscription.StatusTRIAL:
 				upd.ClearDeactivatedAt().SetStatus(productsubscription.StatusTrial).SetTrialEndsAt(trialEnd)
 			default:
@@ -419,23 +422,62 @@ func (s *Service) SyncAddOnsWithMainNow(ctx context.Context, sub *ent.TenantSubs
 	return tx.Commit()
 }
 
+// endAddOnRow puts an ended add-on in its final state. When the main plan itself includes the
+// product (inMain), the row loses its add-on plan and stays on as a plain product row: the company
+// keeps the app at the level of its main plan. Otherwise it is switched off.
+func endAddOnRow(upd *ent.ProductSubscriptionUpdateOne, meta map[string]any, reason string, inMain bool, now time.Time) {
+	delete(meta, MetaAddOnFollowedMain)
+	meta[MetaAddOnRetired] = reason
+	meta[MetaAddOnRetiredAt] = now.Format(time.RFC3339)
+	if inMain {
+		clearAddOnMeta(meta)
+		upd.ClearOverridePlanID().ClearTrialEndsAt().SetStatus(productsubscription.StatusActive).ClearDeactivatedAt()
+		return
+	}
+	upd.SetStatus(productsubscription.StatusInactive).SetDeactivatedAt(now)
+}
+
+// clearAddOnMeta makes a product row a plain one: not billed and with no pending change.
+func clearAddOnMeta(meta map[string]any) {
+	for _, k := range []string{MetaAddOn, MetaAddOnCancelAtPeriodEnd, MetaAddOnScheduledPlanID, MetaAddOnScheduledPlanCode} {
+		delete(meta, k)
+	}
+}
+
+// mainPlanProducts returns a lookup of the products the plan includes, read on the first call only.
+func mainPlanProducts(ctx context.Context, client *ent.Client, planID uuid.UUID) func(productCode string) (bool, error) {
+	var codes map[string]bool
+	return func(productCode string) (bool, error) {
+		if codes == nil {
+			list, err := PlanDefaultProductCodes(ctx, client, planID)
+			if err != nil {
+				return false, err
+			}
+			codes = codeSet(list)
+		}
+		return codes[productCode], nil
+	}
+}
+
 // applyAddOnsAtRenewal runs when a renewal is paid: add-ons cancelled at period end are retired
 // (the renewal invoice already left them out) and a scheduled cheaper add-on tier takes over.
-func applyAddOnsAtRenewal(ctx context.Context, client *ent.Client, subID uuid.UUID, now time.Time) (int, error) {
-	rows, err := addOnRows(ctx, client, subID, liveAddOnStatuses...)
+func applyAddOnsAtRenewal(ctx context.Context, client *ent.Client, sub *ent.TenantSubscription, now time.Time) (int, error) {
+	rows, err := addOnRows(ctx, client, sub.ID, liveAddOnStatuses...)
 	if err != nil {
 		return 0, err
 	}
+	inMain := mainPlanProducts(ctx, client, sub.PlanID)
 	changed := 0
 	for _, r := range rows {
 		meta := cloneMetadata(r.Metadata)
 		upd := client.ProductSubscription.UpdateOneID(r.ID).SetUpdatedAt(now)
 		switch {
 		case metaBool(meta, MetaAddOnCancelAtPeriodEnd):
-			meta[MetaAddOnRetired] = addOnRetiredCancelled
-			meta[MetaAddOnRetiredAt] = now.Format(time.RFC3339)
-			delete(meta, MetaAddOnFollowedMain)
-			upd.SetStatus(productsubscription.StatusInactive).SetDeactivatedAt(now)
+			included, err := inMain(r.ProductCode)
+			if err != nil {
+				return changed, err
+			}
+			endAddOnRow(upd, meta, addOnRetiredCancelled, included, now)
 		case metaString(meta, MetaAddOnScheduledPlanID) != "":
 			id, perr := uuid.Parse(metaString(meta, MetaAddOnScheduledPlanID))
 			delete(meta, MetaAddOnScheduledPlanID)
@@ -501,11 +543,7 @@ func retireCoveredAddOns(ctx context.Context, client *ent.Client, sub *ent.Tenan
 			chargedBefore[p.Row.ID] = p.Share.ChargedPrice
 		}
 	}
-	defaults, err := PlanDefaultProductCodes(ctx, client, newMainID)
-	if err != nil {
-		return nil, err
-	}
-	keep := codeSet(defaults)
+	inMain := mainPlanProducts(ctx, client, newMainID)
 	newCov := NewCoverage(newMain)
 	var retired []string
 	for _, r := range rows {
@@ -519,20 +557,17 @@ func retireCoveredAddOns(ctx context.Context, client *ent.Client, sub *ent.Tenan
 		if !computeAddOnShare(plan, newCov, shared, policy).FullyCovered() {
 			continue
 		}
+		included, err := inMain(r.ProductCode)
+		if err != nil {
+			return retired, err
+		}
 		meta := cloneMetadata(r.Metadata)
-		for _, k := range []string{MetaAddOn, MetaAddOnCancelAtPeriodEnd, MetaAddOnScheduledPlanID, MetaAddOnScheduledPlanCode, MetaAddOnFollowedMain} {
-			delete(meta, k)
-		}
-		meta[MetaAddOnRetired] = addOnRetiredCovered
-		meta[MetaAddOnRetiredAt] = now.Format(time.RFC3339)
+		clearAddOnMeta(meta)
 		meta["addon_retired_into_plan"] = newMain.PlanCode
-		upd := client.ProductSubscription.UpdateOneID(r.ID).ClearOverridePlanID().ClearTrialEndsAt().SetUpdatedAt(now).SetMetadata(meta)
-		if keep[r.ProductCode] && grantsAccess(sub.Status) {
-			upd.SetStatus(productsubscription.StatusActive).ClearDeactivatedAt()
-		} else {
-			upd.SetStatus(productsubscription.StatusInactive).SetDeactivatedAt(now)
-		}
-		if err := upd.Exec(ctx); err != nil {
+		upd := client.ProductSubscription.UpdateOneID(r.ID).SetUpdatedAt(now)
+		endAddOnRow(upd, meta, addOnRetiredCovered, included && grantsAccess(sub.Status), now)
+		upd.ClearOverridePlanID().ClearTrialEndsAt()
+		if err := upd.SetMetadata(meta).Exec(ctx); err != nil {
 			return retired, fmt.Errorf("retire add-on %s: %w", r.ProductCode, err)
 		}
 		retired = append(retired, r.ProductCode)

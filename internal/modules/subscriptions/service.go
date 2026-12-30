@@ -39,8 +39,8 @@ type Service struct {
 	// moves the included allowance to the new plan.
 	planApplied func(ctx context.Context, sub *ent.TenantSubscription, from, to *ent.SubscriptionPlan)
 	// invoiceUpgrade bills the prorated rest of the current period after an upgrade applied at
-	// once (SetUpgradeInvoicer).
-	invoiceUpgrade func(ctx context.Context, sub *ent.TenantSubscription, from, to *ent.SubscriptionPlan, charge ProratedCharge)
+	// once and returns the payment to collect (SetUpgradeInvoicer).
+	invoiceUpgrade func(ctx context.Context, sub *ent.TenantSubscription, bill UpgradeBill) (*AddOnPayment, error)
 	// invoiceAddOn raises an add-on's invoice and returns the payment to collect (SetAddOnInvoicer).
 	invoiceAddOn func(ctx context.Context, sub *ent.TenantSubscription, bill AddOnBill) (*AddOnPayment, error)
 	// emailPolicy paces the email licence lifecycle (SetEmailLicensePolicy); nil uses the defaults.
@@ -105,6 +105,12 @@ type ChangePlanInput struct {
 	ByPlatform bool `json:"-"`
 	// RequestedBy is the acting user id, kept on a scheduled change for audit.
 	RequestedBy string `json:"-"`
+	// FreeUntilRenewal bills nothing for the rest of the current period (AddOnInput).
+	FreeUntilRenewal bool `json:"-"`
+	// keep is the plan being left when it stays as an add-on (anchor rule), with its product row.
+	// Set by PurchaseAddOn only.
+	keep     *keptMainPlan
+	keepLine productLine
 }
 
 // CancelInput defines the payload for cancellation.
@@ -311,8 +317,20 @@ func (s *Service) InitiateSubscription(ctx context.Context, in InitiateSubscript
 		return nil, fmt.Errorf("lookup plan: %w", err)
 	}
 
+	// A plan sold by quote has no list price. Only a business that is on it at an agreed price can
+	// pay for it here; its checkout uses that price below.
+	if IsCustomQuotePlan(plan) {
+		current, cerr := s.client.TenantSubscription.Query().Where(tenantsubscription.TenantIDEQ(in.TenantID)).Only(ctx)
+		if cerr != nil && !ent.IsNotFound(cerr) {
+			return nil, fmt.Errorf("lookup subscription: %w", cerr)
+		}
+		if current == nil || current.PlanID != plan.ID || EffectivePrice(current, plan) <= 0 {
+			return nil, contactSalesErr(plan)
+		}
+	}
+
 	// 2. For free plans, activate directly without Treasury
-	if plan.BasePrice == 0 {
+	if plan.BasePrice == 0 && !IsCustomQuotePlan(plan) {
 		if len(in.Addons) > 0 {
 			return nil, fmt.Errorf("add-ons cannot be bought with a free plan; buy them after activation")
 		}
@@ -584,6 +602,11 @@ func (s *Service) CreateSubscription(ctx context.Context, in CreateInput) (*Subs
 	if !plan.IsPublic {
 		return nil, fmt.Errorf("plan not found: %s", in.PlanCode)
 	}
+	// A business cannot take a plan sold by quote on its own. TermsLater is set for auth-api's sign-up
+	// and for the platform owner only.
+	if IsCustomQuotePlan(plan) && !in.TermsLater {
+		return nil, contactSalesErr(plan)
+	}
 
 	// Resolve the tenant's chosen billing period (MONTHLY/SEMI_ANNUAL/ANNUAL); empty
 	// defaults to the plan's own cycle, then MONTHLY.
@@ -710,23 +733,31 @@ func (s *Service) CreateSubscription(ctx context.Context, in CreateInput) (*Subs
 	return s.buildResult(sub, plan), nil
 }
 
-// ChangePlan moves a tenant to another plan. The platform owner's change applies at once. A
-// tenant's own move to a dearer plan waits for the next renewal date and the renewal invoice
-// bills the new plan; a move to a plan costing the same or less applies at once.
+// ChangePlan moves a tenant to another plan. The platform owner's change applies at once with no
+// charge for the rest of the period. A tenant's own move follows timeMainPlanMove: a dearer plan
+// starts now and the rest of the period is billed at the difference, a cheaper one starts at the
+// next renewal.
 func (s *Service) ChangePlan(ctx context.Context, in ChangePlanInput) (*SubscriptionResult, error) {
+	res, _, err := s.changePlan(ctx, in)
+	return res, err
+}
+
+// changePlan is ChangePlan with the payment to collect for the rest of the period, when one was
+// invoiced.
+func (s *Service) changePlan(ctx context.Context, in ChangePlanInput) (*SubscriptionResult, *AddOnPayment, error) {
 	// Demo + platform-owner tenants never own a subscription record.
 	if err := s.guardExempt(ctx, in.TenantID); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	sub, err := s.getSubscription(ctx, in.TenantID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// Only ACTIVE or TRIAL subscriptions can change plans
 	if !grantsAccess(sub.Status) {
-		return nil, fmt.Errorf("cannot change plan in %s status", sub.Status)
+		return nil, nil, fmt.Errorf("cannot change plan in %s status", sub.Status)
 	}
 
 	newPlan, err := s.client.SubscriptionPlan.Query().
@@ -737,21 +768,21 @@ func (s *Service) ChangePlan(ctx context.Context, in ChangePlanInput) (*Subscrip
 		Only(ctx)
 	if err != nil {
 		if ent.IsNotFound(err) {
-			return nil, fmt.Errorf("plan not found: %s", in.NewPlanCode)
+			return nil, nil, fmt.Errorf("plan not found: %s", in.NewPlanCode)
 		}
-		return nil, fmt.Errorf("lookup plan: %w", err)
+		return nil, nil, fmt.Errorf("lookup plan: %w", err)
 	}
 	oldPlan, err := s.client.SubscriptionPlan.Get(ctx, sub.PlanID)
 	if err != nil {
-		return nil, fmt.Errorf("lookup current plan: %w", err)
+		return nil, nil, fmt.Errorf("lookup current plan: %w", err)
 	}
 
 	cycle, err := NormalizeBillingCycle(in.BillingCycle)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if newPlan.ID == oldPlan.ID && cycle == "" {
-		return nil, fmt.Errorf("the subscription is already on %s", newPlan.Name)
+		return nil, nil, fmt.Errorf("the subscription is already on %s", newPlan.Name)
 	}
 
 	now := time.Now().UTC()
@@ -759,39 +790,40 @@ func (s *Service) ChangePlan(ctx context.Context, in ChangePlanInput) (*Subscrip
 	// billed at the difference after the commit (see plan_switch.go).
 	var proration ProratedCharge
 	if !in.ByPlatform {
-		// Self-serve rules: hidden plans (eligibility-gated tiers) stay admin-only, and one-time
-		// licences are bought through checkout.
+		// Self-serve rules: hidden plans (eligibility-gated tiers) stay admin-only, plans sold by
+		// quote need an agreed price, and one-time licences are bought through checkout.
 		if !newPlan.IsPublic {
-			return nil, fmt.Errorf("plan not found: %s", in.NewPlanCode)
+			return nil, nil, fmt.Errorf("plan not found: %s", in.NewPlanCode)
+		}
+		if newPlan.ID != oldPlan.ID && IsCustomQuotePlan(newPlan) {
+			return nil, nil, contactSalesErr(newPlan)
 		}
 		if oldPlan.BillingCycle == "ONE_TIME" || newPlan.BillingCycle == "ONE_TIME" {
-			return nil, fmt.Errorf("one-time licences are bought through checkout")
+			return nil, nil, fmt.Errorf("one-time licences are bought through checkout")
 		}
-		oldPrice, newPrice := EffectivePrice(sub, oldPlan), EffectivePrice(sub, newPlan)
-		if newPrice > oldPrice && sub.Status == tenantsubscription.StatusACTIVE && !sub.CurrentPeriodEnd.After(now) {
-			return nil, fmt.Errorf("pay the outstanding subscription invoice before upgrading")
+		timing, err := timeMainPlanMove(sub, oldPlan, newPlan, now)
+		if err != nil {
+			return nil, nil, err
 		}
-		if newPlan.ID != oldPlan.ID && hasPaidTimeLeft(sub, oldPlan, now) {
-			if newPrice < oldPrice {
-				// A cheaper plan starts at the next renewal (owner, 2026-11-14): the tenant keeps the
-				// plan it paid for until then.
-				if cycle != "" && cycle != sub.BillingCycle {
-					if _, err := s.UpdateBillingCycle(ctx, in.TenantID, string(cycle)); err != nil {
-						return nil, err
-					}
-					if sub, err = s.getSubscription(ctx, in.TenantID); err != nil {
-						return nil, err
-					}
+		if timing.atRenewal {
+			// A cheaper plan starts at the next renewal (owner, 2026-11-14): the tenant keeps the
+			// plan it paid for until then.
+			if cycle != "" && cycle != sub.BillingCycle {
+				if _, err := s.UpdateBillingCycle(ctx, in.TenantID, string(cycle)); err != nil {
+					return nil, nil, err
 				}
-				if err := s.schedulePlanChange(ctx, sub, oldPlan, newPlan, sub.CurrentPeriodEnd, ChangeSourceTenant, in.RequestedBy); err != nil {
-					return nil, err
+				if sub, err = s.getSubscription(ctx, in.TenantID); err != nil {
+					return nil, nil, err
 				}
-				return s.GetSubscriptionResult(ctx, in.TenantID)
 			}
-			// The period was paid at PaidMonths of its months, so the difference is scaled the same
-			// way (12 months paying 10 charges 10 months of the difference, pro rata).
-			scale := float64(PaidMonths(string(sub.BillingCycle), newPlan.DiscountRules)) / float64(addOnMonths(sub))
-			proration = ProratedUpgradeCharge(sub, oldPrice*scale, newPrice*scale, now)
+			if err := s.schedulePlanChange(ctx, sub, oldPlan, newPlan, sub.CurrentPeriodEnd, ChangeSourceTenant, in.RequestedBy); err != nil {
+				return nil, nil, err
+			}
+			res, err := s.GetSubscriptionResult(ctx, in.TenantID)
+			return res, nil, err
+		}
+		if !in.FreeUntilRenewal {
+			proration = timing.charge
 		}
 	}
 
@@ -804,7 +836,7 @@ func (s *Service) ChangePlan(ctx context.Context, in ChangePlanInput) (*Subscrip
 
 	tx, err := s.client.Tx(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("start transaction: %w", err)
+		return nil, nil, fmt.Errorf("start transaction: %w", err)
 	}
 	defer func() {
 		if err != nil {
@@ -812,9 +844,17 @@ func (s *Service) ChangePlan(ctx context.Context, in ChangePlanInput) (*Subscrip
 		}
 	}()
 
+	if in.keep != nil {
+		// The rows of the plan being left come first: a subscription without any gets the products of
+		// the plan that stays as an add-on, not only the one the add-on row is on.
+		if _, err = EnsurePlanDefaultProducts(ctx, tx.Client(), sub.ID); err != nil {
+			return nil, nil, err
+		}
+	}
 	update := tx.TenantSubscription.UpdateOneID(sub.ID).SetPlanID(newPlan.ID)
 	if newPlan.ID != sub.PlanID {
 		update.ClearCustomBasePrice().ClearCustomPriceReason()
+		keepInvoicedPrice(metadata, sub, oldPlan)
 	}
 
 	// Optional billing-period switch alongside the plan change (effective next renewal).
@@ -834,36 +874,53 @@ func (s *Service) ChangePlan(ctx context.Context, in ChangePlanInput) (*Subscrip
 
 	updated, err := update.SetMetadata(metadata).Save(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("update subscription plan: %w", err)
+		return nil, nil, fmt.Errorf("update subscription plan: %w", err)
 	}
 	if newPlan.ID != oldPlan.ID {
+		if in.keep != nil {
+			// The old main plan stays as an add-on. Its row is written before the product sync, which
+			// then leaves the products of that plan on.
+			if err = upsertProductLine(ctx, tx.Client(), sub.ID, in.keep.product, in.keepLine, now); err != nil {
+				return nil, nil, fmt.Errorf("keep %s as an add-on: %w", oldPlan.PlanCode, err)
+			}
+		}
 		// Product rows follow the plan: the new plan's products are added, the old plan's
 		// products it does not include are switched off (overlays and add-ons are kept).
 		if _, _, err = SyncPlanProducts(ctx, tx.Client(), sub.ID, oldPlan.ID); err != nil {
-			return nil, fmt.Errorf("sync plan products: %w", err)
+			return nil, nil, fmt.Errorf("sync plan products: %w", err)
 		}
 		// Add-ons the new main plan covers in full end now, with a credit for the unused days of a
 		// paid period; the rest are repriced against the new plan at the next renewal.
 		if _, err = retireCoveredAddOns(ctx, tx.Client(), updated, newPlan.ID, oldPlan, true, now); err != nil {
-			return nil, fmt.Errorf("retire covered add-ons: %w", err)
+			return nil, nil, fmt.Errorf("retire covered add-ons: %w", err)
 		}
 		s.emitPlanChanged(ctx, tx, updated, oldPlan, newPlan)
 	}
 
 	if err = tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit: %w", err)
+		return nil, nil, fmt.Errorf("commit: %w", err)
 	}
-	s.afterBillingPlanChange(sub.TenantID, BillingPlanIDFor(sub), BillingPlanIDFor(updated))
+	var pay *AddOnPayment
 	if newPlan.ID != oldPlan.ID {
 		if s.planApplied != nil {
 			s.planApplied(ctx, updated, oldPlan, newPlan)
 		}
-		if proration.NetAmount > 0 && s.invoiceUpgrade != nil {
-			s.invoiceUpgrade(ctx, updated, oldPlan, newPlan, proration)
+		bill := UpgradeBill{From: oldPlan, To: newPlan, Charge: proration}
+		if k := in.keep; k != nil {
+			bill.Kept = &AddOnBill{ProductCode: k.product.Code, Plan: k.plan, Share: k.share, Proration: k.charge, NextPeriodMonthly: k.share.ChargedPrice}
+			if in.ByPlatform || in.FreeUntilRenewal {
+				bill.Kept.Proration.NetAmount = 0
+			}
+		}
+		if s.invoiceUpgrade != nil && bill.due() {
+			pay = s.raiseInvoice(ctx, updated, newPlan, func(ictx context.Context) (*AddOnPayment, error) { return s.invoiceUpgrade(ictx, updated, bill) })
 		}
 	}
+	// After the invoice above, so the two never write the subscription's invoice markers at once.
+	s.afterBillingPlanChange(sub.TenantID, BillingPlanIDFor(sub), BillingPlanIDFor(updated))
 
-	return s.GetSubscriptionResult(ctx, in.TenantID)
+	res, err := s.GetSubscriptionResult(ctx, in.TenantID)
+	return res, pay, err
 }
 
 // CancelSubscription cancels a tenant's subscription.
@@ -1176,7 +1233,7 @@ func (s *Service) RenewSubscription(ctx context.Context, in RenewInput) (*Subscr
 	// waiting for the renewal takes over, and add-ons switched off with the main plan or on trial
 	// with it are active again.
 	var renewedAddOns int
-	if renewedAddOns, err = applyAddOnsAtRenewal(ctx, tx.Client(), sub.ID, now); err != nil {
+	if renewedAddOns, err = applyAddOnsAtRenewal(ctx, tx.Client(), sub, now); err != nil {
 		return nil, fmt.Errorf("renew add-ons: %w", err)
 	}
 	if renewedAddOns > 0 {

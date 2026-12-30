@@ -234,6 +234,8 @@ func New(
 				// Remove an add-on at the end of the period (same access as the plan change above;
 				// adding one is POST / with the other service's plan_code).
 				r.Delete("/add-ons/{product_code}", subscriptionHandler.RemoveAddOn)
+				// What each plan would do to this business's subscription and bill (plans page).
+				r.Get("/plan-quotes", subscriptionHandler.GetPlanQuotes)
 				// Plan agreement: an admin of the business reads, downloads and accepts it. The
 				// platform owner can read the one of a selected business, never accept it.
 				if agreementHandler != nil {
@@ -439,6 +441,12 @@ func New(
 					r.Get("/{tenant_id}/products", platformHandler.ListTenantProducts)
 					r.Post("/{tenant_id}/products", platformHandler.AssignProductToTenant)
 					r.Delete("/{tenant_id}/products/{product_code}", platformHandler.RemoveProductFromTenant)
+					// Plans with the company's own rules and prices: quote each plan, take one (it becomes the
+					// main plan or an add-on) and end an add-on at the renewal. Unlike /products above, these
+					// are billed.
+					r.Get("/{tenant_id}/plan-quotes", subscriptionHandler.AdminGetPlanQuotes)
+					r.Post("/{tenant_id}/plans", subscriptionHandler.AdminTakePlan)
+					r.Delete("/{tenant_id}/add-ons/{product_code}", subscriptionHandler.AdminRemoveAddOn)
 					// Add-on features: single named feature_definitions grants independent of any
 					// plan/product overlay (per-branch pricing, batch markdown pricing, flash sale, ...).
 					// See TenantFeatureGrant's schema doc for why this is distinct from /products above.

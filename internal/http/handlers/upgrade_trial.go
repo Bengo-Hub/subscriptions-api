@@ -48,6 +48,10 @@ func (h *SubscriptionHandler) respondPlanScheduleError(w http.ResponseWriter, te
 		h.respondWithJSON(w, http.StatusOK, demoBypasResponse(tenantID.String()))
 		return
 	}
+	if ce, ok := subscriptions.AsConflictError(err); ok {
+		h.respondWithJSON(w, http.StatusConflict, map[string]string{"error": ce.Message, "reason": ce.Reason})
+		return
+	}
 	if errors.Is(err, subscriptions.ErrConcurrentUpdate) {
 		h.respondWithError(w, http.StatusConflict, err.Error())
 		return

@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
+	"github.com/bengobox/subscription-service/internal/ent"
 	"github.com/bengobox/subscription-service/internal/modules/subscriptions"
 )
 
@@ -52,21 +53,26 @@ func (f *fakeTreasury) handler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// newFakeTreasuryInvoicer is an invoice service at 16% VAT that talks to ft.
+func newFakeTreasuryInvoicer(t *testing.T, orm *ent.Client, ft *fakeTreasury) (*InvoiceService, *subscriptions.Service) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(ft.handler))
+	t.Cleanup(srv.Close)
+	log := zap.NewNop()
+	cfg := serviceclient.DefaultConfig(srv.URL, "treasury", log)
+	cfg.MaxElapsedTime = time.Second
+	treasury := serviceclient.New(cfg)
+	subSvc := subscriptions.New(orm, log, treasury, "", uuid.Nil)
+	return NewInvoiceService(log, orm, subSvc, treasury, nil, "", uuid.NewString(), "https://books.example", "https://booksapi.example", 16), subSvc
+}
+
 // An upgrade scheduled for the coming renewal after its invoice went out bills only the price
 // difference on its own invoice, once; cancelling the upgrade voids it; a part-paid one is kept.
 func TestPlanChangeInvoiceForOpenRenewal(t *testing.T) {
 	orm, _, tenantID := newUsageFixture(t, 3)
 	ctx := context.Background()
 	ft := &fakeTreasury{amountPaid: "0"}
-	srv := httptest.NewServer(http.HandlerFunc(ft.handler))
-	defer srv.Close()
-
-	log := zap.NewNop()
-	cfg := serviceclient.DefaultConfig(srv.URL, "treasury", log)
-	cfg.MaxElapsedTime = time.Second
-	treasury := serviceclient.New(cfg)
-	subSvc := subscriptions.New(orm, log, treasury, "", uuid.Nil)
-	inv := NewInvoiceService(log, orm, subSvc, treasury, nil, "", uuid.NewString(), "https://books.example", "https://booksapi.example", 16)
+	inv, subSvc := newFakeTreasuryInvoicer(t, orm, ft)
 
 	sub, err := orm.TenantSubscription.Query().Only(ctx)
 	if err != nil {

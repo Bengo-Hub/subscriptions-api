@@ -330,9 +330,9 @@ func (s *InvoiceService) GenerateAndSend(ctx context.Context, sub *ent.TenantSub
 	customerEmail := billingEmail(sub)
 	now := time.Now().UTC()
 	billedPlanID := subscriptions.BillingPlanIDFor(sub)
-	planCode := ""
+	planCode, billedPlanPrice := "", 0.0
 	if bp, perr := subscriptions.BillingPlanFor(ctx, s.orm, sub); perr == nil {
-		planCode = bp.PlanCode
+		planCode, billedPlanPrice = bp.PlanCode, subscriptions.EffectivePrice(sub, bp)
 	}
 
 	// 1. Create the invoice under the PLATFORM tenant (issuer); customer = billed tenant.
@@ -445,9 +445,14 @@ func (s *InvoiceService) GenerateAndSend(ctx context.Context, sub *ent.TenantSub
 	meta[MetaLastInvoiceURL] = invoiceURL
 	meta["last_invoice_total"] = total
 	meta["last_invoice_currency"] = currency
-	// The plan this invoice billed, so a plan change scheduled after it went out can bill only
-	// the difference (ReconcileOpenRenewalInvoice).
+	// The plan this invoice billed and its monthly price, so a plan change made after it went out can
+	// bill only the difference (ReconcileOpenRenewalInvoice).
 	meta[MetaLastInvoicePlanID] = billedPlanID.String()
+	if planCode != "" {
+		meta[subscriptions.MetaLastInvoicePlanPrice] = billedPlanPrice
+	} else {
+		delete(meta, subscriptions.MetaLastInvoicePlanPrice)
+	}
 
 	tx, err := s.orm.Tx(ctx)
 	if err != nil {

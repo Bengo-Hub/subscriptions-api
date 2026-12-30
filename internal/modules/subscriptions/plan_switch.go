@@ -42,9 +42,10 @@ func (s *Service) SetPlanAppliedHook(fn func(ctx context.Context, sub *ent.Tenan
 	s.planApplied = fn
 }
 
-// SetUpgradeInvoicer registers the billing hook that invoices the prorated rest of the period
-// after an upgrade applied at once.
-func (s *Service) SetUpgradeInvoicer(fn func(ctx context.Context, sub *ent.TenantSubscription, from, to *ent.SubscriptionPlan, charge ProratedCharge)) {
+// SetUpgradeInvoicer registers the billing hook that invoices the prorated rest of the period after
+// an upgrade applied at once and returns the payment to collect. It runs after the change is
+// committed, in the request (bounded by raiseInvoice), so the answer can carry the payment.
+func (s *Service) SetUpgradeInvoicer(fn func(ctx context.Context, sub *ent.TenantSubscription, bill UpgradeBill) (*AddOnPayment, error)) {
 	s.invoiceUpgrade = fn
 }
 

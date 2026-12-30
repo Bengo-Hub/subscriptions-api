@@ -324,6 +324,10 @@ func (h *SubscriptionHandler) Initiate(w http.ResponseWriter, r *http.Request) {
 			h.respondWithJSON(w, http.StatusOK, map[string]any{"status": "active", "is_bypass": true})
 			return
 		}
+		if ce, ok := subscriptions.AsConflictError(err); ok {
+			h.respondWithJSON(w, http.StatusConflict, map[string]any{"error": ce.Message, "reason": ce.Reason})
+			return
+		}
 		h.log.Error("failed to initiate subscription", zap.Error(err))
 		h.respondWithError(w, http.StatusInternalServerError, err.Error())
 		return

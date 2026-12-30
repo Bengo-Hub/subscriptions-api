@@ -18,7 +18,7 @@ import (
 // Metadata markers for the plan-change invoice of the current cycle.
 const (
 	// MetaLastInvoicePlanID is the plan the last renewal invoice billed.
-	MetaLastInvoicePlanID = "last_invoice_plan_id"
+	MetaLastInvoicePlanID = subscriptions.MetaLastInvoicePlanID
 
 	metaPlanChangeInvoiceID     = "plan_change_invoice_id"
 	metaPlanChangeInvoiceNumber = "plan_change_invoice_number"
@@ -84,7 +84,7 @@ func (s *InvoiceService) ReconcileOpenRenewalInvoice(ctx context.Context, tenant
 		if invoiced, err = s.orm.SubscriptionPlan.Get(ctx, invoicedPlanID); err != nil {
 			return fmt.Errorf("load invoiced plan: %w", err)
 		}
-		diff = subscriptions.EffectivePrice(sub, billing) - subscriptions.EffectivePrice(sub, invoiced)
+		diff = subscriptions.EffectivePrice(sub, billing) - subscriptions.InvoicedPlanPrice(sub, invoiced)
 	}
 	if diff <= 0 {
 		if openRenewal && invoiced != nil {

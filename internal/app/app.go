@@ -387,18 +387,12 @@ func New(ctx context.Context) (*App, error) {
 			log.Warn("plan change: included allowance not moved", zap.String("tenant_id", sub.TenantID.String()), zap.Error(err))
 		}
 	})
-	// An upgrade applied at once bills the rest of the period at the difference.
-	subscriptionSvc.SetUpgradeInvoicer(func(ctx context.Context, sub *ent.TenantSubscription, from, to *ent.SubscriptionPlan, charge subscriptions.ProratedCharge) {
-		go func() {
-			ictx, cancel := context.WithTimeout(context.Background(), time.Minute)
-			defer cancel()
-			if err := invoiceSvc.InvoiceProratedUpgrade(ictx, sub.TenantID, from, to, charge); err != nil {
-				log.Warn("upgrade: prorated invoice not raised", zap.String("tenant_id", sub.TenantID.String()), zap.Error(err))
-			}
-		}()
+	// An upgrade applied at once bills the rest of the period at the difference, and an add-on taken
+	// mid-period bills its share of the rest of the period. Both run in the request (bounded by the
+	// caller's timeout) so the response can carry the payment.
+	subscriptionSvc.SetUpgradeInvoicer(func(ctx context.Context, sub *ent.TenantSubscription, bill subscriptions.UpgradeBill) (*subscriptions.AddOnPayment, error) {
+		return invoiceSvc.InvoiceProratedUpgrade(ctx, sub.TenantID, bill)
 	})
-	// An add-on taken mid-period bills the prorated rest of the period on its own invoice. It runs
-	// in the request (bounded by the caller's timeout) so the response can carry the payment.
 	subscriptionSvc.SetAddOnInvoicer(func(ctx context.Context, sub *ent.TenantSubscription, bill subscriptions.AddOnBill) (*subscriptions.AddOnPayment, error) {
 		return invoiceSvc.InvoiceAddOn(ctx, sub, bill)
 	})

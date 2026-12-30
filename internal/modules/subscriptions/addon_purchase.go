@@ -2,7 +2,6 @@ package subscriptions
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -40,6 +39,9 @@ type AddOnInput struct {
 	BillingCycle string // only used when the request becomes a main plan change
 	RequestedBy  string
 	ByPlatform   bool
+	// FreeUntilRenewal bills nothing for the rest of the current period. Only the platform owner can
+	// ask for it; the coming renewal bills the new plans as usual.
+	FreeUntilRenewal bool
 	// Terms the UI showed with the request; recorded on the add-on row.
 	TermsVersion    string
 	TermsAccepted   bool
@@ -90,6 +92,21 @@ type AddOnBill struct {
 	NextPeriodMonthly float64
 }
 
+// due reports whether there may be something to bill: the rest of this period, or the coming period
+// when its renewal invoice is already out.
+func (b AddOnBill) due() bool { return b.Proration.NetAmount > 0 || b.NextPeriodMonthly > 0 }
+
+// UpgradeBill is what the upgrade invoicer bills for a main plan change applied at once: the price
+// difference for the rest of the period and, under the anchor rule, the old main plan that stays as
+// an add-on. Both go on one invoice, so there is one payment to make.
+type UpgradeBill struct {
+	From, To *ent.SubscriptionPlan
+	Charge   ProratedCharge
+	Kept     *AddOnBill
+}
+
+func (b UpgradeBill) due() bool { return b.Charge.NetAmount > 0 || (b.Kept != nil && b.Kept.due()) }
+
 // AddOnPurchaseResult is the answer to a plan request from a subscribed tenant.
 type AddOnPurchaseResult struct {
 	Outcome        string              `json:"outcome"`
@@ -128,17 +145,15 @@ func sameServiceTag(a, b *ent.SubscriptionPlan) bool {
 	return a.ServiceTag != nil && b.ServiceTag != nil && *a.ServiceTag != "" && *a.ServiceTag == *b.ServiceTag
 }
 
-// PurchaseAddOn handles a plan request from a tenant that already has a main subscription:
-//  1. the plan it is on already, a one-time licence on either side: 409;
-//  2. a plan of the main plan's own service: the ChangePlan flow (upgrade now with proration,
-//     downgrade at the renewal date, trial rules as they are);
-//  3. a plan that covers every feature and limit of the main plan (a superset): ChangePlan too,
-//     so the plan becomes the main plan; add-ons it covers in full are retired with a credit;
-//  4. a plan whose every feature and limit the tenant already has (main plan and add-ons): 409
-//     covered;
-//  5. otherwise an add-on, priced at the share the tenant does not already have (addon_pricing.go),
-//     co-terminous with the main plan. A second request for another tier of an existing add-on
-//     moves it: a dearer tier now with the prorated rise, a cheaper one at the next renewal.
+// PurchaseAddOn handles a plan request from a tenant that already has a main subscription. What the
+// request does, and its price, come from planStack.decide, which also makes the quote the tenant
+// saw (QuotePlans):
+//   - a main plan change runs through ChangePlan with its upgrade, downgrade and trial rules;
+//     add-ons the new plan covers in full are retired with a credit. Under the anchor rule the old
+//     main plan stays as an add-on, in the same transaction and on the same invoice;
+//   - an add-on is co-terminous with the main plan and billed at the share the tenant does not
+//     already have (addon_pricing.go);
+//   - a request that cannot be met is a ConflictError (409).
 func (s *Service) PurchaseAddOn(ctx context.Context, in AddOnInput) (*AddOnPurchaseResult, error) {
 	if err := s.guardExempt(ctx, in.TenantID); err != nil {
 		return nil, err
@@ -159,98 +174,80 @@ func (s *Service) PurchaseAddOn(ctx context.Context, in AddOnInput) (*AddOnPurch
 	if !planRef.IsPublic && !in.ByPlatform {
 		return nil, fmt.Errorf("%w: %s", ErrPlanNotFound, in.PlanCode)
 	}
-	if planRef.ID == sub.PlanID {
-		return nil, conflictErr("already_subscribed", fmt.Sprintf("You are already on %s.", planRef.Name))
-	}
 	plan, err := planWithFeatures(ctx, s.client, planRef.ID)
 	if err != nil {
 		return nil, err
 	}
-	mainPlan, err := planWithFeatures(ctx, s.client, sub.PlanID)
+	now := time.Now().UTC()
+	st, err := loadPlanStack(ctx, s.client, sub, now)
 	if err != nil {
 		return nil, err
 	}
-	if plan.BillingCycle == "ONE_TIME" {
-		return nil, conflictErr("one_time_plan", "One-time licences are bought through checkout.")
-	}
-	if mainPlan.BillingCycle == "ONE_TIME" {
-		return nil, conflictErr("perpetual_main_plan", "Services cannot be added to a one-time licence yet. Please contact support.")
-	}
-	shared, err := sharedFeatureCodes(ctx, s.client)
+	mv, err := st.decide(plan)
 	if err != nil {
 		return nil, err
 	}
 
-	if sameServiceTag(plan, mainPlan) {
-		return s.addOnAsMainPlan(ctx, in, plan, AddOnReasonSameService)
-	}
-	if IsSupersetPlan(plan, mainPlan, shared) {
-		return s.addOnAsMainPlan(ctx, in, plan, AddOnReasonSuperset)
-	}
-	policy := LoadAddOnPricingPolicy(ctx, s.client)
-	if policy.Anchor && plan.BasePrice > mainPlan.BasePrice {
-		return s.anchorAsMainPlan(ctx, in, plan, mainPlan)
-	}
-	if !grantsAccess(sub.Status) {
-		return nil, conflictErr("subscription_inactive",
-			fmt.Sprintf("Your subscription is %s. Renew it before adding %s.", strings.ToLower(string(sub.Status)), plan.Name))
-	}
-
-	productCode := addOnProductCode(plan)
-	if productCode == "" {
-		return nil, conflictErr("no_product", fmt.Sprintf("%s cannot be added to a subscription.", plan.Name))
-	}
-	prod, err := s.client.Product.Query().Where(product.CodeEQ(productCode)).Only(ctx)
-	if err != nil {
-		if ent.IsNotFound(err) {
-			return nil, conflictErr("no_product", fmt.Sprintf("%s cannot be added to a subscription.", plan.Name))
+	switch {
+	case mv.outcome == AddOnOutcomeMainPlan:
+		change := ChangePlanInput{
+			TenantID: in.TenantID, NewPlanCode: plan.PlanCode, BillingCycle: in.BillingCycle,
+			ByPlatform: in.ByPlatform, RequestedBy: in.RequestedBy, FreeUntilRenewal: in.FreeUntilRenewal,
 		}
-		return nil, fmt.Errorf("lookup product: %w", err)
-	}
-
-	// What the tenant already has: the main plan and every live add-on except this product's row.
-	live, err := addOnRows(ctx, s.client, sub.ID, productsubscription.StatusActive, productsubscription.StatusTrial)
-	if err != nil {
-		return nil, err
-	}
-	cov := NewCoverage(mainPlan)
-	var existing *ent.ProductSubscription
-	for _, r := range live {
-		if r.ProductCode == productCode {
-			existing = r
-			continue
+		if mv.keep != nil {
+			change.keep, change.keepLine = mv.keep, addOnLine(sub, mv.keep.plan, mv.keep.share, in, now)
 		}
-		p, err := planWithFeatures(ctx, s.client, *r.OverridePlanID)
+		res, pay, err := s.changePlan(ctx, change)
 		if err != nil {
 			return nil, err
 		}
-		// Anchor rule: an add-on pays for what is new against the main plan and the dearer add-ons.
-		if policy.Anchor && IsBilledAddOn(r) && p.BasePrice < plan.BasePrice {
-			continue
-		}
-		cov.Add(p)
-	}
-	share := computeAddOnShare(plan, cov, shared, policy)
-	now := time.Now().UTC()
-
-	var oldCharged float64
-	var oldPlan *ent.SubscriptionPlan
-	if existing != nil && IsBilledAddOn(existing) {
-		if *existing.OverridePlanID == plan.ID {
-			if metaBool(existing.Metadata, MetaAddOnCancelAtPeriodEnd) {
-				return s.resumeAddOn(ctx, sub, prod, existing, plan, share)
-			}
-			return nil, conflictErr("already_added", fmt.Sprintf("%s is already on your subscription.", plan.Name))
-		}
-		if oldPlan, err = planWithFeatures(ctx, s.client, *existing.OverridePlanID); err != nil {
-			return nil, err
-		}
-		oldCharged = computeAddOnShare(oldPlan, cov, shared, policy).ChargedPrice
-	}
-	if share.FullyCovered() {
-		return nil, conflictErr(ConflictReasonCovered, fmt.Sprintf("Everything in %s is already covered by your plan.", plan.Name))
+		return &AddOnPurchaseResult{Outcome: AddOnOutcomeMainPlan, BecameMainPlan: true, Reason: mv.reason, Subscription: res, AddOnPayment: pay}, nil
+	case mv.resume:
+		return s.resumeAddOn(ctx, sub, mv.product, mv.existing, plan, mv.share)
+	case mv.atRenewal:
+		// A cheaper add-on tier starts at the renewal: the tenant keeps the tier it paid for.
+		return s.scheduleAddOnTier(ctx, sub, mv.product, mv.existing, plan, mv.share)
 	}
 
+	direction := "addon_added"
+	if mv.oldPlan != nil {
+		direction = "addon_changed"
+	}
+	if err := s.commitProductLine(ctx, sub, mv.product, addOnLine(sub, plan, mv.share, in, now), direction); err != nil {
+		return nil, err
+	}
+	if in.FreeUntilRenewal {
+		mv.charge = st.noCharge()
+	}
+	s.log.Info("add-on applied", zap.String("tenant_id", sub.TenantID.String()), zap.String("plan_code", plan.PlanCode),
+		zap.Float64("charged_share", mv.share.ChargedShare), zap.Float64("prorated_net", mv.charge.NetAmount))
+
+	res := &AddOnPurchaseResult{Outcome: AddOnOutcomeAddOn, Breakdown: addOnBreakdown(sub, plan, mv.share, mv.charge)}
+	bill := AddOnBill{ProductCode: mv.product.Code, Plan: plan, Share: mv.share, Proration: mv.charge, NextPeriodMonthly: mv.share.ChargedPrice - mv.oldCharged}
+	if s.invoiceAddOn != nil && bill.due() {
+		res.AddOnPayment = s.raiseInvoice(ctx, sub, plan, func(ictx context.Context) (*AddOnPayment, error) { return s.invoiceAddOn(ictx, sub, bill) })
+	}
+	return s.finishAddOnResult(ctx, res, sub.TenantID, mv.product.Code)
+}
+
+// raiseInvoice runs a billing hook for a change that is already committed. It keeps going when the
+// caller goes away, and a failure leaves the change in place: it is logged and the platform owner
+// can raise the invoice again.
+func (s *Service) raiseInvoice(ctx context.Context, sub *ent.TenantSubscription, plan *ent.SubscriptionPlan, raise func(context.Context) (*AddOnPayment, error)) *AddOnPayment {
+	ictx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
+	defer cancel()
+	pay, err := raise(ictx)
+	if err != nil {
+		s.log.Warn("invoice for the rest of the period not raised", zap.String("tenant_id", sub.TenantID.String()),
+			zap.String("plan_code", plan.PlanCode), zap.Error(err))
+		return nil
+	}
+	return pay
+}
+
+// addOnLine is the product row of a billed add-on taken now: on trial with the main plan, active
+// otherwise.
+func addOnLine(sub *ent.TenantSubscription, plan *ent.SubscriptionPlan, share AddOnShare, in AddOnInput, now time.Time) productLine {
 	line := productLine{
 		OverridePlanID: &plan.ID,
 		SetMeta: map[string]any{
@@ -272,89 +269,16 @@ func (s *Service) PurchaseAddOn(ctx context.Context, in AddOnInput) (*AddOnPurch
 			line.SetMeta["addon_terms_accepted_by"] = in.TermsAcceptedBy.String()
 		}
 	}
-	direction := "addon_added"
-	if oldPlan != nil {
-		direction = "addon_changed"
-	}
-
-	var proration ProratedCharge
-	nextMonthly := share.ChargedPrice - oldCharged
-	switch sub.Status {
-	case tenantsubscription.StatusTRIAL:
-		// Free until the main trial ends, then billed with the main plan's first invoice.
+	if sub.Status == tenantsubscription.StatusTRIAL {
 		trialEnd := sub.CurrentPeriodEnd
 		if sub.TrialEndsAt != nil {
 			trialEnd = *sub.TrialEndsAt
 		}
 		line.Status, line.TrialEndsAt = productsubscription.StatusTrial, &trialEnd
-		proration = ProratedCharge{Months: addOnMonths(sub), PeriodStart: sub.CurrentPeriodStart, PeriodEnd: sub.CurrentPeriodEnd, From: now}
-	default:
+	} else {
 		line.Status, line.ClearTrial = productsubscription.StatusActive, true
-		if oldPlan != nil && share.ChargedPrice < oldCharged {
-			// A cheaper add-on tier starts at the renewal: the tenant keeps the tier it paid for.
-			return s.scheduleAddOnTier(ctx, sub, prod, existing, plan, share)
-		}
-		if share.ChargedPrice > oldCharged && !sub.CurrentPeriodEnd.After(now) {
-			return nil, conflictErr("invoice_outstanding", "Pay the outstanding subscription invoice before adding a service.")
-		}
-		proration = ProratedUpgradeCharge(sub, oldCharged, share.ChargedPrice, now)
 	}
-
-	if err := s.commitProductLine(ctx, sub, prod, line, direction); err != nil {
-		return nil, err
-	}
-	s.log.Info("add-on applied", zap.String("tenant_id", sub.TenantID.String()), zap.String("plan_code", plan.PlanCode),
-		zap.Float64("charged_share", share.ChargedShare), zap.Float64("prorated_net", proration.NetAmount))
-
-	res := &AddOnPurchaseResult{Outcome: AddOnOutcomeAddOn, Breakdown: addOnBreakdown(sub, plan, share, proration)}
-	if s.invoiceAddOn != nil && (proration.NetAmount > 0 || nextMonthly > 0) {
-		ictx, cancel := context.WithTimeout(ctx, 45*time.Second)
-		pay, ierr := s.invoiceAddOn(ictx, sub, AddOnBill{
-			ProductCode: productCode, Plan: plan, Share: share, Proration: proration, NextPeriodMonthly: nextMonthly,
-		})
-		cancel()
-		if ierr != nil {
-			s.log.Warn("add-on invoice not raised", zap.String("tenant_id", sub.TenantID.String()), zap.String("plan_code", plan.PlanCode), zap.Error(ierr))
-		} else {
-			res.AddOnPayment = pay
-		}
-	}
-	return s.finishAddOnResult(ctx, res, sub.TenantID, productCode)
-}
-
-// addOnAsMainPlan sends the request through ChangePlan, so the plan becomes the main plan with the
-// existing upgrade, downgrade and trial rules.
-func (s *Service) addOnAsMainPlan(ctx context.Context, in AddOnInput, plan *ent.SubscriptionPlan, reason string) (*AddOnPurchaseResult, error) {
-	res, err := s.ChangePlan(ctx, ChangePlanInput{
-		TenantID: in.TenantID, NewPlanCode: plan.PlanCode, BillingCycle: in.BillingCycle,
-		ByPlatform: in.ByPlatform, RequestedBy: in.RequestedBy,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &AddOnPurchaseResult{Outcome: AddOnOutcomeMainPlan, BecameMainPlan: true, Reason: reason, Subscription: res}, nil
-}
-
-// anchorAsMainPlan applies the anchor rule: the dearer plan becomes the main plan (a plan change
-// with proration) and the old main plan is added back as an add-on paying only its unique share.
-// When the new main plan already covers the old one, nothing is added back.
-func (s *Service) anchorAsMainPlan(ctx context.Context, in AddOnInput, plan, oldMain *ent.SubscriptionPlan) (*AddOnPurchaseResult, error) {
-	res, err := s.addOnAsMainPlan(ctx, in, plan, AddOnReasonAnchor)
-	if err != nil {
-		return nil, err
-	}
-	back, err := s.PurchaseAddOn(ctx, AddOnInput{TenantID: in.TenantID, PlanCode: oldMain.PlanCode, RequestedBy: in.RequestedBy,
-		ByPlatform: true, TermsVersion: in.TermsVersion, TermsAccepted: in.TermsAccepted, TermsAcceptedBy: in.TermsAcceptedBy})
-	var conflict *ConflictError
-	if err != nil && !(errors.As(err, &conflict) && conflict.Reason == ConflictReasonCovered) {
-		return nil, fmt.Errorf("keep %s as an add-on: %w", oldMain.PlanCode, err)
-	}
-	if back != nil && back.Subscription != nil {
-		res.Subscription = back.Subscription
-	} else if full, ferr := s.GetSubscriptionResult(ctx, in.TenantID); ferr == nil {
-		res.Subscription = full
-	}
-	return res, nil
+	return line
 }
 
 // resumeAddOn clears a pending removal when the tenant asks for the same add-on again.

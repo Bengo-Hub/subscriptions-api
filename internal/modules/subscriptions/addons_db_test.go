@@ -39,20 +39,7 @@ func newAddOnFixture(t *testing.T, status tenantsubscription.Status) *addOnFixtu
 	}
 	f := &addOnFixture{svc: svc, client: client, plans: map[string]*ent.SubscriptionPlan{}}
 	mk := func(code, tag string, tier int, price float64, limits map[string]any, features ...string) {
-		p, err := client.SubscriptionPlan.Create().
-			SetPlanCode(code).SetName(code).SetDescription(code).SetBillingCycle("MONTHLY").
-			SetBasePrice(price).SetCurrency("KES").SetTierOrder(tier).SetIsPublic(true).
-			SetServiceTag(tag).SetMetadata(map[string]any{"product": tag}).SetTierLimitsJSON(limits).
-			Save(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, fc := range features {
-			if _, err := client.PlanFeature.Create().SetPlanID(p.ID).SetFeatureCode(fc).SetIsIncluded(true).Save(ctx); err != nil {
-				t.Fatal(err)
-			}
-		}
-		f.plans[code] = p
+		f.addPlan(t, code, tag, tier, price, limits, features...)
 	}
 	mk("TREASURY_GROWTH", "treasury", 2, 8000, map[string]any{"max_users": 10, "max_contacts": 200},
 		"escrow_management", "payment_collection", "contact_management")
@@ -94,6 +81,27 @@ func newAddOnFixture(t *testing.T, status tenantsubscription.Status) *addOnFixtu
 		return &AddOnPayment{InvoiceID: "inv-addon", AmountDue: bill.Proration.NetAmount, IntentID: "intent-addon"}, nil
 	})
 	return f
+}
+
+// addPlan creates a public monthly plan of the product tag.
+func (f *addOnFixture) addPlan(t *testing.T, code, tag string, tier int, price float64, limits map[string]any, features ...string) *ent.SubscriptionPlan {
+	t.Helper()
+	ctx := context.Background()
+	p, err := f.client.SubscriptionPlan.Create().
+		SetPlanCode(code).SetName(code).SetDescription(code).SetBillingCycle("MONTHLY").
+		SetBasePrice(price).SetCurrency("KES").SetTierOrder(tier).SetIsPublic(true).
+		SetServiceTag(tag).SetMetadata(map[string]any{"product": tag}).SetTierLimitsJSON(limits).
+		Save(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fc := range features {
+		if _, err := f.client.PlanFeature.Create().SetPlanID(p.ID).SetFeatureCode(fc).SetIsIncluded(true).Save(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.plans[code] = p
+	return p
 }
 
 func (f *addOnFixture) buy(t *testing.T, code string) (*AddOnPurchaseResult, error) {
@@ -250,8 +258,9 @@ func TestAddOnRoutingAndConflicts(t *testing.T) {
 func TestAddOnSupersetBecomesMainPlanActive(t *testing.T) {
 	f := newAddOnFixture(t, tenantsubscription.StatusACTIVE)
 	var upgrade ProratedCharge
-	f.svc.SetUpgradeInvoicer(func(_ context.Context, _ *ent.TenantSubscription, _, _ *ent.SubscriptionPlan, c ProratedCharge) {
-		upgrade = c
+	f.svc.SetUpgradeInvoicer(func(_ context.Context, _ *ent.TenantSubscription, b UpgradeBill) (*AddOnPayment, error) {
+		upgrade = b.Charge
+		return nil, nil
 	})
 	if _, err := f.buy(t, "MARKETFLOW_LITE"); err != nil {
 		t.Fatal(err)
@@ -288,8 +297,9 @@ func TestAddOnSupersetBecomesMainPlanActive(t *testing.T) {
 func TestAddOnSupersetBecomesMainPlanTrial(t *testing.T) {
 	f := newAddOnFixture(t, tenantsubscription.StatusTRIAL)
 	called := false
-	f.svc.SetUpgradeInvoicer(func(context.Context, *ent.TenantSubscription, *ent.SubscriptionPlan, *ent.SubscriptionPlan, ProratedCharge) {
+	f.svc.SetUpgradeInvoicer(func(context.Context, *ent.TenantSubscription, UpgradeBill) (*AddOnPayment, error) {
 		called = true
+		return nil, nil
 	})
 	res, err := f.buy(t, "ERP_PROFESSIONAL")
 	if err != nil {
@@ -367,19 +377,7 @@ func TestAddOnsFollowMainExpiry(t *testing.T) {
 // becomes the main plan, and the old main plan stays as an add-on paying only its unique share.
 func TestAddOnDearerPlanBecomesMainAndOldMainStaysAsAddOn(t *testing.T) {
 	f := newAddOnFixture(t, tenantsubscription.StatusACTIVE)
-	ctx := context.Background()
-	p, err := f.client.SubscriptionPlan.Create().
-		SetPlanCode("ERP_GROWTH_X").SetName("ERP Growth X").SetDescription("x").SetBillingCycle("MONTHLY").
-		SetBasePrice(20000).SetCurrency("KES").SetTierOrder(2).SetIsPublic(true).SetServiceTag("erp").
-		SetMetadata(map[string]any{"product": "erp"}).SetTierLimitsJSON(map[string]any{"max_users": 30}).Save(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, fc := range []string{"hr_management", "payment_collection"} {
-		if _, err := f.client.PlanFeature.Create().SetPlanID(p.ID).SetFeatureCode(fc).SetIsIncluded(true).Save(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
+	f.addERPGrowth(t)
 	res, err := f.buy(t, "ERP_GROWTH_X")
 	if err != nil {
 		t.Fatal(err)

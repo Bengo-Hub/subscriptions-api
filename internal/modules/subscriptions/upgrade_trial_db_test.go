@@ -205,8 +205,9 @@ func TestChangePlanUpgradesNowDowngradesAtRenewal(t *testing.T) {
 	f.svc.SetPlanAppliedHook(func(_ context.Context, _ *ent.TenantSubscription, from, to *ent.SubscriptionPlan) {
 		applied = append(applied, from.PlanCode+">"+to.PlanCode)
 	})
-	f.svc.SetUpgradeInvoicer(func(_ context.Context, _ *ent.TenantSubscription, _, _ *ent.SubscriptionPlan, c ProratedCharge) {
-		charged = append(charged, c)
+	f.svc.SetUpgradeInvoicer(func(_ context.Context, _ *ent.TenantSubscription, b UpgradeBill) (*AddOnPayment, error) {
+		charged = append(charged, b.Charge)
+		return nil, nil
 	})
 
 	res, err := f.svc.ChangePlan(ctx, ChangePlanInput{TenantID: f.tenant, NewPlanCode: f.pro.PlanCode})
@@ -256,8 +257,9 @@ func TestChangePlanDuringTrialAppliesAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	charged := 0
-	f.svc.SetUpgradeInvoicer(func(context.Context, *ent.TenantSubscription, *ent.SubscriptionPlan, *ent.SubscriptionPlan, ProratedCharge) {
+	f.svc.SetUpgradeInvoicer(func(context.Context, *ent.TenantSubscription, UpgradeBill) (*AddOnPayment, error) {
 		charged++
+		return nil, nil
 	})
 	if _, err := f.svc.ChangePlan(ctx, ChangePlanInput{TenantID: f.tenant, NewPlanCode: f.basic.PlanCode}); err != nil {
 		t.Fatal(err)

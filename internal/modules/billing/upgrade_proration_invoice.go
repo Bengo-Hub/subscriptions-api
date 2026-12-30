@@ -30,42 +30,64 @@ func addOnInvoiceKey(plan uuid.UUID, periodStart time.Time) string {
 // InvoiceProratedUpgrade bills the rest of the current period after an upgrade applied at once
 // (owner, 2026-11-14): one line for the monthly price difference times the months of the period
 // times the share of the period left (subscriptions.ProratedUpgradeCharge), VAT on top when the
-// platform charges it, due at once. Paying it never renews the subscription: its ids go into
-// plan_change_payment_refs like the scheduled plan-change invoice. The renewal itself is billed
-// at the new plan by the normal renewal invoice (or ReconcileOpenRenewalInvoice when it is out).
-func (s *InvoiceService) InvoiceProratedUpgrade(ctx context.Context, tenantID uuid.UUID, from, to *ent.SubscriptionPlan, charge subscriptions.ProratedCharge) error {
-	if s.treasury == nil || charge.NetAmount <= 0 {
-		return nil
+// platform charges it, due at once. When the old main plan stays as an add-on (anchor rule) its
+// lines go on the same invoice, so there is one payment to make. Paying it never renews the
+// subscription: its ids go into plan_change_payment_refs like the scheduled plan-change invoice.
+// The renewal itself is billed at the new plan by the normal renewal invoice (or
+// ReconcileOpenRenewalInvoice when it is out). Returns the payment to collect, or nil when there
+// was nothing to bill or it was billed already.
+func (s *InvoiceService) InvoiceProratedUpgrade(ctx context.Context, tenantID uuid.UUID, bill subscriptions.UpgradeBill) (*subscriptions.AddOnPayment, error) {
+	if s.treasury == nil {
+		return nil, nil
 	}
 	sub, err := s.loadSub(ctx, tenantID)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	currency := to.Currency
-	if currency == "" {
-		currency = "KES"
-	}
-	_, err = s.raiseOneOffInvoice(ctx, sub, oneOffInvoice{
-		key:      prorationKey(from.ID, to.ID, charge.PeriodStart),
-		planCode: to.PlanCode,
-		currency: currency,
-		net:      charge.NetAmount,
-		lines: []map[string]any{{
+	from, to, charge := bill.From, bill.To, bill.Charge
+	currency := planCurrency(to)
+	var lines []map[string]any
+	var net float64
+	if charge.NetAmount > 0 {
+		lines = append(lines, map[string]any{
 			"description": fmt.Sprintf("Upgrade from %s to %s, %s to %s (%d month(s) x %s %.2f difference x %.0f%% of the period left)",
 				from.Name, to.Name, charge.From.UTC().Format("02 Jan 2006"), charge.PeriodEnd.UTC().Format("02 Jan 2006"),
 				charge.Months, currency, charge.MonthlyDiff, charge.Fraction*100),
 			"quantity":   1,
 			"unit_price": charge.NetAmount,
 			"tax_rate":   s.vatRate,
-		}},
-		meta: map[string]any{
-			"plan_change_from": from.PlanCode,
-			"proration":        true,
-			"period_end":       charge.PeriodEnd.UTC().Format(time.RFC3339),
-		},
-		logMsg: "upgrade proration invoice raised",
+		})
+		net = charge.NetAmount
+	}
+	meta := map[string]any{
+		"plan_change_from": from.PlanCode,
+		"proration":        true,
+		"period_end":       sub.CurrentPeriodEnd.UTC().Format(time.RFC3339),
+	}
+	if bill.Kept != nil {
+		keptLines, keptNet := s.addOnBillLines(sub, *bill.Kept)
+		lines, net = append(lines, keptLines...), net+keptNet
+		meta["add_on"] = bill.Kept.ProductCode
+	}
+	if len(lines) == 0 {
+		return nil, nil
+	}
+	return s.raiseOneOffInvoice(ctx, sub, oneOffInvoice{
+		key:      prorationKey(from.ID, to.ID, sub.CurrentPeriodStart),
+		planCode: to.PlanCode,
+		currency: currency,
+		net:      net,
+		lines:    lines,
+		meta:     meta,
+		logMsg:   "upgrade proration invoice raised",
 	})
-	return err
+}
+
+func planCurrency(p *ent.SubscriptionPlan) string {
+	if p.Currency == "" {
+		return "KES"
+	}
+	return p.Currency
 }
 
 // InvoiceAddOn bills an add-on taken mid-period (owner, 27 November 2026), due at once:
@@ -86,11 +108,30 @@ func (s *InvoiceService) InvoiceAddOn(ctx context.Context, sub *ent.TenantSubscr
 	if err != nil {
 		return nil, err
 	}
-	currency := bill.Plan.Currency
-	if currency == "" {
-		currency = "KES"
+	lines, net := s.addOnBillLines(full, bill)
+	if len(lines) == 0 {
+		return nil, nil
 	}
-	charge := bill.Proration
+	return s.raiseOneOffInvoice(ctx, full, oneOffInvoice{
+		key:      addOnInvoiceKey(bill.Plan.ID, full.CurrentPeriodStart),
+		planCode: bill.Plan.PlanCode,
+		currency: planCurrency(bill.Plan),
+		net:      net,
+		lines:    lines,
+		meta: map[string]any{
+			"add_on":        bill.ProductCode,
+			"proration":     true,
+			"charged_share": bill.Share.ChargedShare,
+			"period_end":    full.CurrentPeriodEnd.UTC().Format(time.RFC3339),
+		},
+		logMsg: "add-on invoice raised",
+	})
+}
+
+// addOnBillLines are the invoice lines of one add-on and their total before VAT: the rest of the
+// current period and, when the renewal invoice went out without it, the coming period.
+func (s *InvoiceService) addOnBillLines(full *ent.TenantSubscription, bill subscriptions.AddOnBill) ([]map[string]any, float64) {
+	currency, charge := planCurrency(bill.Plan), bill.Proration
 	var lines []map[string]any
 	var net float64
 	if charge.NetAmount > 0 {
@@ -104,9 +145,7 @@ func (s *InvoiceService) InvoiceAddOn(ctx context.Context, sub *ent.TenantSubscr
 		})
 		net += charge.NetAmount
 	}
-	startKey := full.CurrentPeriodStart.UTC().Format(time.RFC3339)
-	renewalOut := stringMeta(full.Metadata, "last_invoice_id") != "" && stringMeta(full.Metadata, "last_invoice_period_start") == startKey
-	if renewalOut && bill.NextPeriodMonthly > 0 {
+	if subscriptions.RenewalInvoiceOut(full) && bill.NextPeriodMonthly > 0 {
 		months := subscriptions.BillingCycleMonths(string(full.BillingCycle))
 		if months <= 0 {
 			months = 1
@@ -120,23 +159,7 @@ func (s *InvoiceService) InvoiceAddOn(ctx context.Context, sub *ent.TenantSubscr
 		})
 		net += bill.NextPeriodMonthly * float64(months)
 	}
-	if len(lines) == 0 {
-		return nil, nil
-	}
-	return s.raiseOneOffInvoice(ctx, full, oneOffInvoice{
-		key:      addOnInvoiceKey(bill.Plan.ID, full.CurrentPeriodStart),
-		planCode: bill.Plan.PlanCode,
-		currency: currency,
-		net:      net,
-		lines:    lines,
-		meta: map[string]any{
-			"add_on":        bill.ProductCode,
-			"proration":     true,
-			"charged_share": bill.Share.ChargedShare,
-			"period_end":    full.CurrentPeriodEnd.UTC().Format(time.RFC3339),
-		},
-		logMsg: "add-on invoice raised",
-	})
+	return lines, net
 }
 
 // oneOffInvoice is an invoice raised outside the renewal cycle (an upgrade or an add-on).

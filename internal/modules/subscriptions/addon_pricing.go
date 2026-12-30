@@ -297,67 +297,35 @@ func codeSet(codes []string) map[string]bool {
 	return out
 }
 
-// pricedAddOn is one overlay row with the plan it bills and its priced share.
+// pricedAddOn is one plan on top of the main plan with its priced share. Row is nil for a plan that
+// is only being quoted.
 type pricedAddOn struct {
-	Row   *ent.ProductSubscription
-	Plan  *ent.SubscriptionPlan
-	Share AddOnShare
+	Row    *ent.ProductSubscription
+	Plan   *ent.SubscriptionPlan
+	Billed bool
+	Share  AddOnShare
 }
 
-// priceAddOns prices a subscription's overlay rows against main. Unbilled overlays (assigned by a
-// platform admin) count as already owned. Billed add-ons are priced in the order they were bought,
-// each one against the main plan, the unbilled overlays and the add-ons bought before it, so an
-// overlap between two add-ons is paid for once. planIDFor picks the plan a row is priced at (its
-// override plan, or the cheaper tier scheduled for the next renewal). Unbilled rows come back too,
-// priced against the main plan alone, for display.
-func priceAddOns(ctx context.Context, client *ent.Client, main *ent.SubscriptionPlan, rows []*ent.ProductSubscription,
-	planIDFor func(*ent.ProductSubscription) uuid.UUID, shared map[string]bool, policy AddOnPricingPolicy) ([]pricedAddOn, error) {
-	sorted := append([]*ent.ProductSubscription(nil), rows...)
-	sort.SliceStable(sorted, func(i, j int) bool {
-		if !sorted[i].CreatedAt.Equal(sorted[j].CreatedAt) {
-			return sorted[i].CreatedAt.Before(sorted[j].CreatedAt)
-		}
-		return sorted[i].ProductCode < sorted[j].ProductCode
-	})
-	cache := map[uuid.UUID]*ent.SubscriptionPlan{}
-	load := func(id uuid.UUID) (*ent.SubscriptionPlan, error) {
-		if p, ok := cache[id]; ok {
-			return p, nil
-		}
-		p, err := planWithFeatures(ctx, client, id)
-		if err != nil {
-			return nil, err
-		}
-		cache[id] = p
-		return p, nil
-	}
-	mainOnly := NewCoverage(main)
-	cov := NewCoverage(main)
-	out := make([]pricedAddOn, 0, len(sorted))
-	for _, r := range sorted {
-		if IsBilledAddOn(r) || r.OverridePlanID == nil {
-			continue
-		}
-		p, err := load(*r.OverridePlanID)
-		if err != nil {
-			return nil, err
-		}
-		cov.Add(p)
-		out = append(out, pricedAddOn{Row: r, Plan: p, Share: computeAddOnShare(p, mainOnly, shared, policy)})
-	}
-	var billedRows []*ent.ProductSubscription
+// priceStacked prices the plans on top of main, given in the order they were taken. Unbilled
+// overlays (assigned by a platform admin) count as already owned. Billed add-ons are priced dearest
+// first (anchor rule; in purchase order when it is off), each one against the main plan, the
+// overlays and the add-ons priced before it, so an overlap between two add-ons is paid for once.
+// Overlays come back too, priced against the main plan alone, for display.
+func priceStacked(main *ent.SubscriptionPlan, stacked []pricedAddOn, shared map[string]bool, policy AddOnPricingPolicy) []pricedAddOn {
+	mainOnly, cov := NewCoverage(main), NewCoverage(main)
+	out := make([]pricedAddOn, 0, len(stacked))
+	var billed []pricedAddOn
 	var billedPlans []*ent.SubscriptionPlan
-	for _, r := range sorted {
-		if !IsBilledAddOn(r) {
+	for _, a := range stacked {
+		if a.Billed {
+			billed, billedPlans = append(billed, a), append(billedPlans, a.Plan)
 			continue
 		}
-		p, err := load(planIDFor(r))
-		if err != nil {
-			return nil, err
-		}
-		billedRows, billedPlans = append(billedRows, r), append(billedPlans, p)
+		cov.Add(a.Plan)
+		a.Share = computeAddOnShare(a.Plan, mainOnly, shared, policy)
+		out = append(out, a)
 	}
-	order := make([]int, len(billedPlans))
+	order := make([]int, len(billed))
 	for i := range order {
 		order[i] = i
 	}
@@ -365,8 +333,47 @@ func priceAddOns(ctx context.Context, client *ent.Client, main *ent.Subscription
 		order = anchorOrder(billedPlans)
 	}
 	for _, i := range order {
-		out = append(out, pricedAddOn{Row: billedRows[i], Plan: billedPlans[i], Share: computeAddOnShare(billedPlans[i], cov, shared, policy)})
-		cov.Add(billedPlans[i])
+		a := billed[i]
+		a.Share = computeAddOnShare(a.Plan, cov, shared, policy)
+		cov.Add(a.Plan)
+		out = append(out, a)
 	}
-	return out, nil
+	return out
+}
+
+// priceAddOns prices a subscription's overlay rows against main (priceStacked). planIDFor picks the
+// plan a row is priced at: its override plan, or the cheaper tier scheduled for the next renewal.
+func priceAddOns(ctx context.Context, client *ent.Client, main *ent.SubscriptionPlan, rows []*ent.ProductSubscription,
+	planIDFor func(*ent.ProductSubscription) uuid.UUID, shared map[string]bool, policy AddOnPricingPolicy) ([]pricedAddOn, error) {
+	cache := map[uuid.UUID]*ent.SubscriptionPlan{}
+	stacked := make([]pricedAddOn, 0, len(rows))
+	for _, r := range inPurchaseOrder(rows) {
+		if r.OverridePlanID == nil {
+			continue
+		}
+		id := *r.OverridePlanID
+		if IsBilledAddOn(r) {
+			id = planIDFor(r)
+		}
+		if cache[id] == nil {
+			p, err := planWithFeatures(ctx, client, id)
+			if err != nil {
+				return nil, err
+			}
+			cache[id] = p
+		}
+		stacked = append(stacked, pricedAddOn{Row: r, Plan: cache[id], Billed: IsBilledAddOn(r)})
+	}
+	return priceStacked(main, stacked, shared, policy), nil
+}
+
+func inPurchaseOrder(rows []*ent.ProductSubscription) []*ent.ProductSubscription {
+	sorted := append([]*ent.ProductSubscription(nil), rows...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if !sorted[i].CreatedAt.Equal(sorted[j].CreatedAt) {
+			return sorted[i].CreatedAt.Before(sorted[j].CreatedAt)
+		}
+		return sorted[i].ProductCode < sorted[j].ProductCode
+	})
+	return sorted
 }

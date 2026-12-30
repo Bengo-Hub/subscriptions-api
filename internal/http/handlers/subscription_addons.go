@@ -19,22 +19,27 @@ import (
 //     subscription and, when something is due now, the payment to collect (intent_id +
 //     initiate_url + amount, or authorization_url, or invoice_id + amount_due);
 //   - outcome "main_plan" (200): the plan became the main plan through the plan change flow; the
-//     body is the normal subscription response plus outcome, became_main_plan and reason;
+//     body is the normal subscription response plus outcome, became_main_plan, reason and, when
+//     something is due now, the same payment fields;
 //   - outcome "covered" (409): the tenant already has everything in the plan.
 //
 // Any other conflict is a 409 with error and reason, never a 500.
 func (h *SubscriptionHandler) purchaseAddOn(w http.ResponseWriter, r *http.Request, in subscriptions.CreateInput) {
-	ctx := r.Context()
-	res, err := h.service.PurchaseAddOn(ctx, subscriptions.AddOnInput{
+	h.takePlan(w, r, subscriptions.AddOnInput{
 		TenantID:        in.TenantID,
 		PlanCode:        in.PlanCode,
 		BillingCycle:    in.BillingCycle,
 		RequestedBy:     actingUserID(r),
-		ByPlatform:      httpware.IsPlatformOwner(ctx),
+		ByPlatform:      httpware.IsPlatformOwner(r.Context()),
 		TermsVersion:    in.TermsVersion,
 		TermsAccepted:   in.TermsAccepted,
 		TermsAcceptedBy: in.TermsAcceptedBy,
 	})
+}
+
+// takePlan runs a plan request of a subscribed business and answers as purchaseAddOn describes.
+func (h *SubscriptionHandler) takePlan(w http.ResponseWriter, r *http.Request, in subscriptions.AddOnInput) {
+	res, err := h.service.PurchaseAddOn(r.Context(), in)
 	if err != nil {
 		h.respondAddOnError(w, in.TenantID, err)
 		return
@@ -42,9 +47,15 @@ func (h *SubscriptionHandler) purchaseAddOn(w http.ResponseWriter, r *http.Reque
 	h.invalidate(r, in.TenantID)
 
 	if res.Outcome == subscriptions.AddOnOutcomeMainPlan {
-		raw, _ := json.Marshal(res.Subscription)
 		body := map[string]any{}
-		_ = json.Unmarshal(raw, &body)
+		merge := func(part any) {
+			raw, _ := json.Marshal(part)
+			_ = json.Unmarshal(raw, &body)
+		}
+		if res.AddOnPayment != nil {
+			merge(res.AddOnPayment)
+		}
+		merge(res.Subscription)
 		body["outcome"] = res.Outcome
 		body["became_main_plan"] = true
 		body["reason"] = res.Reason
@@ -90,7 +101,10 @@ func (h *SubscriptionHandler) RemoveAddOn(w http.ResponseWriter, r *http.Request
 		h.respondWithError(w, http.StatusBadRequest, "tenant_id required")
 		return
 	}
-	productCode := chi.URLParam(r, "product_code")
+	h.removeAddOn(w, r, tenantID, chi.URLParam(r, "product_code"))
+}
+
+func (h *SubscriptionHandler) removeAddOn(w http.ResponseWriter, r *http.Request, tenantID uuid.UUID, productCode string) {
 	if productCode == "" {
 		h.respondWithError(w, http.StatusBadRequest, "product_code is required")
 		return
