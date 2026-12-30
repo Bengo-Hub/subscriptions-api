@@ -26,7 +26,9 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - run: go generate ./internal/ent
+      # go.sum has no entries for Ent's command line tool, which only this step needs.
+      - run: GOFLAGS=-mod=mod go generate ./internal/ent
+      - run: git checkout go.mod go.sum
       - run: go get github.com/Bengo-Hub/reports@v0.4.0
       - run: |
           git status --short
