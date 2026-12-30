@@ -50,6 +50,8 @@ type treasuryPaymentEvent struct {
 		CardType          string      `json:"card_type"`
 		CardExpMonth      string      `json:"card_exp_month"`
 		CardExpYear       string      `json:"card_exp_year"`
+		// Origin is originInvoiceSettled when the money was recorded on an invoice in treasury.
+		Origin string `json:"origin"`
 		// Metadata is the intent's metadata (Treasury's payment.* events carry it).
 		Metadata map[string]any `json:"metadata"`
 	} `json:"payload"`
@@ -67,6 +69,23 @@ type treasuryPaymentEvent struct {
 	CardType          string      `json:"card_type"`
 	CardExpMonth      string      `json:"card_exp_month"`
 	CardExpYear       string      `json:"card_exp_year"`
+}
+
+// originInvoiceSettled is treasury's payment origin for money recorded on an invoice.
+const originInvoiceSettled = "invoice_settled"
+
+// planChosenBy is the plan the payer picked, which the renewal then moves to. Money recorded on an
+// invoice also names a plan, but only the one the invoice billed: when the tenant was moved after
+// the invoice went out, following it would send them back to the old plan. A change scheduled
+// before the invoice went out is applied by RenewSubscription itself.
+func planChosenBy(ev *treasuryPaymentEvent) string {
+	if ev.Payload.Origin == originInvoiceSettled {
+		return ""
+	}
+	if ev.Payload.PlanCode != "" {
+		return ev.Payload.PlanCode
+	}
+	return ev.PlanCode
 }
 
 // treasuryPaymentConsumerName keys processed_events rows for this consumer.
@@ -484,10 +503,7 @@ func (c *TreasuryPaymentConsumer) handle(ctx context.Context, msg *nats.Msg) err
 
 	// Subscription payment: activate/renew
 	if c.svc != nil {
-		planCode := ev.Payload.PlanCode
-		if planCode == "" {
-			planCode = ev.PlanCode
-		}
+		planCode := planChosenBy(&ev)
 		// The intent id lets RenewSubscription apply the billing period/plan chosen at
 		// checkout (bound via pending_intent_id metadata by InitiateSubscription).
 		if _, err := c.svc.RenewSubscription(ctx, subscriptions.RenewInput{

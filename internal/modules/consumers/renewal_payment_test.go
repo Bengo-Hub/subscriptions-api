@@ -30,3 +30,22 @@ func TestPaymentOfReadsBothShapes(t *testing.T) {
 		t.Fatalf("no payment details means no payment: %+v", p)
 	}
 }
+
+// A tenant moved to another plan after its renewal invoice went out keeps the new plan when that
+// invoice is paid: an invoice names the plan it billed, not one the payer chose.
+func TestPlanChosenByIgnoresTheInvoicedPlan(t *testing.T) {
+	for name, tc := range map[string]struct{ event, want string }{
+		"checkout, nested":          {`{"payload":{"plan_code":"GOLD"}}`, "GOLD"},
+		"checkout, flat":            {`{"plan_code":"GOLD"}`, "GOLD"},
+		"money recorded on invoice": {`{"plan_code":"PRO","payload":{"plan_code":"PRO","origin":"invoice_settled"}}`, ""},
+		"renewal without a plan":    {`{"payload":{"intent_id":"i1"}}`, ""},
+	} {
+		var ev treasuryPaymentEvent
+		if err := json.Unmarshal([]byte(tc.event), &ev); err != nil {
+			t.Fatal(err)
+		}
+		if got := planChosenBy(&ev); got != tc.want {
+			t.Errorf("%s: plan %q, want %q", name, got, tc.want)
+		}
+	}
+}

@@ -248,6 +248,12 @@ the choice to the created payment intent via `pending_*` subscription metadata;
 `RenewSubscription` applies it only when the paying intent matches (`pending_intent_id`),
 so an abandoned checkout can never change the cycle of a later payment.
 
+**Paying an invoice by hand (2026-12-30):** money recorded on a renewal invoice in treasury arrives
+as `treasury.payment.success` with `origin: invoice_settled` and names the plan that invoice billed.
+The renewal ignores that plan (`planChosenBy` in `payment_consumer.go`): the payer did not choose it,
+and a tenant moved to another plan after the invoice went out would otherwise fall back to the old
+one. A plan change scheduled for the renewal is still applied.
+
 ---
 
 ## 6. Payment Failure & Dunning
