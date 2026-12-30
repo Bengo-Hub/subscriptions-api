@@ -22,7 +22,7 @@ const (
 	QuoteActionContactSales = "contact_sales" // sold at an agreed price
 	QuoteActionUnavailable  = "unavailable"   // cannot be taken now, Message says why
 	QuoteActionUpgrade      = "upgrade"       // becomes the main plan now
-	QuoteActionDowngrade    = "downgrade"     // becomes the main plan at the next renewal
+	QuoteActionDowngrade    = "downgrade"     // a cheaper main plan, at the next renewal or at once on a trial
 	QuoteActionAddOn        = "add_on"        // goes on top of the main plan
 )
 
@@ -190,7 +190,7 @@ func (st *planStack) quote(plan *ent.SubscriptionPlan, now float64) PlanQuote {
 	var nextAddOn float64 // monthly rise of the add-on part, billed at once for the coming period too
 	if mv.outcome == AddOnOutcomeMainPlan {
 		q.Action = QuoteActionUpgrade
-		if mv.atRenewal {
+		if mv.atRenewal || plan.BasePrice < EffectivePrice(st.sub, st.main) {
 			q.Action = QuoteActionDowngrade
 		}
 		replaced, kept := "", (*ent.SubscriptionPlan)(nil)

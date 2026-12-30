@@ -207,6 +207,19 @@ func TestQuoteActions(t *testing.T) {
 	}
 }
 
+// A cheaper tier is a downgrade: at the renewal on a paid plan, at once on a trial.
+func TestQuoteForACheaperTier(t *testing.T) {
+	for _, status := range []tenantsubscription.Status{tenantsubscription.StatusACTIVE, tenantsubscription.StatusTRIAL} {
+		f := newAddOnFixture(t, status)
+		f.addPlan(t, "TREASURY_STARTER_X", "treasury", 1, 3000, map[string]any{"max_users": 3}, "payment_collection")
+		q, _ := f.quote(t, "TREASURY_STARTER_X")
+		waits := status == tenantsubscription.StatusACTIVE
+		if q.Action != QuoteActionDowngrade || (q.StartsAt != nil) != waits || q.DueNow != 0 || q.MonthlyAfter != 3000 {
+			t.Errorf("%s: %+v", status, q)
+		}
+	}
+}
+
 func TestQuotePlansWithoutSubscription(t *testing.T) {
 	f := newAddOnFixture(t, tenantsubscription.StatusACTIVE)
 	res, err := f.svc.QuotePlans(context.Background(), uuid.New())
