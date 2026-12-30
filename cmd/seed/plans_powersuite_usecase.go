@@ -403,10 +403,15 @@ const (
 )
 
 func tierCaps(tier int, l map[string]any) map[string]any {
+	if tier < enterpriseTier {
+		// HR and payroll start at Enterprise, so the tiers below carry no allowance for them. One
+		// left here would count as something an ERP plan does not cover.
+		delete(l, "max_employees")
+		delete(l, "max_departments")
+	}
 	switch tier {
 	case goldTier:
 		l["max_outlets"], l["inventory_max_warehouses"] = goldBranchLimit, goldBranchLimit
-		delete(l, "max_employees")
 	case enterpriseTier:
 		l["max_employees"] = enterpriseEmployeesIncl
 		l["overage_employee_price_per_month"] = extraEmployeePriceMonthly

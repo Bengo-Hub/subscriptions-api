@@ -12,8 +12,12 @@ func TestEnterpriseTierAndGoldCaps(t *testing.T) {
 		if gold["max_outlets"] != goldBranchLimit || gold["inventory_max_warehouses"] != goldBranchLimit {
 			t.Errorf("%s Gold branches = %v / %v, want %d", fam.key, gold["max_outlets"], gold["inventory_max_warehouses"], goldBranchLimit)
 		}
-		if _, ok := gold["max_employees"]; ok {
-			t.Errorf("%s Gold must carry no employee limit (no payroll)", fam.key)
+		for tier := liteTier; tier < enterpriseTier; tier++ {
+			for _, k := range []string{"max_employees", "max_departments"} {
+				if _, ok := useCaseSuiteLimits(fam.key, tier)[k]; ok {
+					t.Errorf("%s tier %d must carry no %s (HR and payroll start at Enterprise)", fam.key, tier, k)
+				}
+			}
 		}
 		ent := useCaseSuiteLimits(fam.key, enterpriseTier)
 		if ent["max_outlets"] != -1 || ent["max_employees"] != enterpriseEmployeesIncl || ent["overage_employee_price_per_month"] != extraEmployeePriceMonthly {
