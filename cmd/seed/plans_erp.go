@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,11 +22,9 @@ import (
 // stack that feeds it (adapted from the erpnext.co.ke/erpnext-hr model to our
 // micro-service architecture, per docs/subscription-plans/plan-feature-matrix.md).
 //
-// Four tiers: Starter (T1) → Growth (T2) → Professional (T3) → Enterprise (T4).
-// Enterprise is UNLIMITED and priced by manual quote (base_price 0 +
-// metadata.custom_quote=true → the pricing UI renders "Contact Sales", never a
-// checkout). PowerSuite only defines 3 tiers, so T4 unions the tier-3 PowerSuite set
-// with the unlimited ERP set (psTier clamps tier→3).
+// Four tiers: Starter (T1), Growth (T2), Professional (T3), Enterprise (T4).
+// Enterprise is unlimited and priced by quote (base_price 0 and metadata.custom_quote=true): the
+// pricing pages show "Contact sales" and the API refuses to sell it without an agreed price.
 
 // erpFeatures is the single source of truth for the ERP MODULE feature set at tier N
 // (1=Starter … 4=Enterprise). Tier 4 == tier 3 (all ERP modules); the difference is
@@ -73,27 +72,58 @@ func erpLimits(tier int) map[string]any {
 	return l
 }
 
-// psTier is the PowerSuite coverage an ERP tier includes: every ERP tier includes at least
-// PowerSuite Gold (owner, 9 December 2026), so all of them take the full tier-3 feature set; the
-// branch limits that separate Gold from Enterprise are set in erpSuiteLimits.
-func psTier(int) int { return 3 }
+// erpCommerceTier is the PowerSuite tier an ERP tier includes: Starter and Growth include Gold,
+// Professional and Enterprise include PowerSuite Enterprise (owner, 9 December 2026).
+func erpCommerceTier(tier int) int {
+	if tier <= 2 {
+		return goldTier
+	}
+	return enterpriseTier
+}
 
-// erpSuiteFeatures / erpSuiteLimits are the FULL-SUITE feature/limit sets for an ERP
-// tier: the PowerSuite union at the clamped tier merged with the ERP module set.
+// erpSuiteFeatures and erpSuiteLimits are everything an ERP tier sells: the generic PowerSuite set,
+// the included PowerSuite tier of every business type (an ERP plan has no business type of its
+// own) and the ERP modules. Reading the PowerSuite plans themselves keeps the promise true: a
+// company that moves from that PowerSuite plan to the ERP plan loses nothing and pays for one plan.
 // Every ERP tier, monthly and one-time, includes MarketFlow Starter (owner, 27 November 2026).
 func erpSuiteFeatures(tier int) []string {
-	return withMarketflowStarter(unionFeatures(powerSuiteFeatures(psTier(tier)), erpFeatures(tier)))
+	sets := [][]string{powerSuiteFeatures(goldTier)}
+	for _, fam := range useCaseFamilies {
+		sets = append(sets, fam.features(erpCommerceTier(tier)))
+	}
+	return withMarketflowStarter(unionFeatures(append(sets, erpFeatures(tier))...))
 }
+
 func erpSuiteLimits(tier int) map[string]any {
-	l := withMarketflowStarterLimits(mergeLimits(powerSuiteLimits(psTier(tier)), erpLimits(tier)))
-	// Owner, 9 December 2026: Starter and Growth include PowerSuite Gold (up to 10 branches and
-	// warehouses); Professional and Enterprise include PowerSuite Enterprise (unlimited). Every ERP
-	// tier bills each employee above its limit monthly.
+	l := powerSuiteLimits(goldTier)
+	for _, fam := range useCaseFamilies {
+		l = higherLimits(l, useCaseSuiteLimits(fam.key, erpCommerceTier(tier)))
+	}
+	l = withMarketflowStarterLimits(mergeLimits(l, erpLimits(tier)))
+	// The generic set has no branch cap; Gold's 10 branches and warehouses apply to Starter and Growth.
 	if tier <= 2 {
 		l["max_outlets"], l["inventory_max_warehouses"] = goldBranchLimit, goldBranchLimit
 	}
+	// Every ERP tier bills each employee above its limit monthly.
 	l["overage_employee_price_per_month"] = extraEmployeePriceMonthly
 	return l
+}
+
+// higherLimits merges two limit sets and keeps the better value of a whole number limit (-1,
+// unlimited, beats every number). Prices and anything else keep the value of base.
+func higherLimits(base, other map[string]any) map[string]any {
+	out := mergeLimits(other, base)
+	for k, v := range other {
+		have, ok := out[k].(int)
+		want, isInt := v.(int)
+		if !ok || !isInt || strings.Contains(k, "price") {
+			continue
+		}
+		if want == -1 || (have != -1 && want > have) {
+			out[k] = want
+		}
+	}
+	return out
 }
 
 // unionFeatures merges feature-code slices, preserving order and dropping duplicates.
