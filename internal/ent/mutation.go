@@ -22,6 +22,7 @@ import (
 	"github.com/bengobox/subscription-service/internal/ent/featuredefinition"
 	"github.com/bengobox/subscription-service/internal/ent/outboxevent"
 	"github.com/bengobox/subscription-service/internal/ent/overagecharge"
+	"github.com/bengobox/subscription-service/internal/ent/planagreement"
 	"github.com/bengobox/subscription-service/internal/ent/planfeature"
 	"github.com/bengobox/subscription-service/internal/ent/planpricinghistory"
 	"github.com/bengobox/subscription-service/internal/ent/predicate"
@@ -69,6 +70,7 @@ const (
 	TypeFeatureDefinition             = "FeatureDefinition"
 	TypeOutboxEvent                   = "OutboxEvent"
 	TypeOverageCharge                 = "OverageCharge"
+	TypePlanAgreement                 = "PlanAgreement"
 	TypePlanFeature                   = "PlanFeature"
 	TypePlanPricingHistory            = "PlanPricingHistory"
 	TypeProduct                       = "Product"
@@ -13160,6 +13162,1817 @@ func (m *OverageChargeMutation) ResetEdge(name string) error {
 		return nil
 	}
 	return fmt.Errorf("unknown OverageCharge edge %s", name)
+}
+
+// PlanAgreementMutation represents an operation that mutates the PlanAgreement nodes in the graph.
+type PlanAgreementMutation struct {
+	config
+	op                     Op
+	typ                    string
+	id                     *uuid.UUID
+	tenant_id              *uuid.UUID
+	tenant_subscription_id *uuid.UUID
+	source                 *planagreement.Source
+	terms_version          *string
+	plan_id                *uuid.UUID
+	plan_code              *string
+	plan_name              *string
+	price                  *float64
+	addprice               *float64
+	currency               *string
+	billing_cycle          *string
+	document               *string
+	document_sha256        *string
+	pdf                    *[]byte
+	pdf_sha256             *string
+	accepted_by            *uuid.UUID
+	signer_name            *string
+	signer_title           *string
+	signer_email           *string
+	statement              *string
+	accepted_at            *time.Time
+	ip_address             *string
+	user_agent             *string
+	mail_attempts          *int
+	addmail_attempts       *int
+	mail_next_at           *time.Time
+	mailed_at              *time.Time
+	mail_error             *string
+	clearedFields          map[string]struct{}
+	done                   bool
+	oldValue               func(context.Context) (*PlanAgreement, error)
+	predicates             []predicate.PlanAgreement
+}
+
+var _ ent.Mutation = (*PlanAgreementMutation)(nil)
+
+// planagreementOption allows management of the mutation configuration using functional options.
+type planagreementOption func(*PlanAgreementMutation)
+
+// newPlanAgreementMutation creates new mutation for the PlanAgreement entity.
+func newPlanAgreementMutation(c config, op Op, opts ...planagreementOption) *PlanAgreementMutation {
+	m := &PlanAgreementMutation{
+		config:        c,
+		op:            op,
+		typ:           TypePlanAgreement,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withPlanAgreementID sets the ID field of the mutation.
+func withPlanAgreementID(id uuid.UUID) planagreementOption {
+	return func(m *PlanAgreementMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *PlanAgreement
+		)
+		m.oldValue = func(ctx context.Context) (*PlanAgreement, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().PlanAgreement.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withPlanAgreement sets the old PlanAgreement of the mutation.
+func withPlanAgreement(node *PlanAgreement) planagreementOption {
+	return func(m *PlanAgreementMutation) {
+		m.oldValue = func(context.Context) (*PlanAgreement, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m PlanAgreementMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m PlanAgreementMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of PlanAgreement entities.
+func (m *PlanAgreementMutation) SetID(id uuid.UUID) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *PlanAgreementMutation) ID() (id uuid.UUID, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *PlanAgreementMutation) IDs(ctx context.Context) ([]uuid.UUID, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []uuid.UUID{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().PlanAgreement.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetTenantID sets the "tenant_id" field.
+func (m *PlanAgreementMutation) SetTenantID(u uuid.UUID) {
+	m.tenant_id = &u
+}
+
+// TenantID returns the value of the "tenant_id" field in the mutation.
+func (m *PlanAgreementMutation) TenantID() (r uuid.UUID, exists bool) {
+	v := m.tenant_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTenantID returns the old "tenant_id" field's value of the PlanAgreement entity.
+// If the PlanAgreement object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PlanAgreementMutation) OldTenantID(ctx context.Context) (v uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTenantID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTenantID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTenantID: %w", err)
+	}
+	return oldValue.TenantID, nil
+}
+
+// ResetTenantID resets all changes to the "tenant_id" field.
+func (m *PlanAgreementMutation) ResetTenantID() {
+	m.tenant_id = nil
+}
+
+// SetTenantSubscriptionID sets the "tenant_subscription_id" field.
+func (m *PlanAgreementMutation) SetTenantSubscriptionID(u uuid.UUID) {
+	m.tenant_subscription_id = &u
+}
+
+// TenantSubscriptionID returns the value of the "tenant_subscription_id" field in the mutation.
+func (m *PlanAgreementMutation) TenantSubscriptionID() (r uuid.UUID, exists bool) {
+	v := m.tenant_subscription_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTenantSubscriptionID returns the old "tenant_subscription_id" field's value of the PlanAgreement entity.
+// If the PlanAgreement object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PlanAgreementMutation) OldTenantSubscriptionID(ctx context.Context) (v *uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTenantSubscriptionID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTenantSubscriptionID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTenantSubscriptionID: %w", err)
+	}
+	return oldValue.TenantSubscriptionID, nil
+}
+
+// ClearTenantSubscriptionID clears the value of the "tenant_subscription_id" field.
+func (m *PlanAgreementMutation) ClearTenantSubscriptionID() {
+	m.tenant_subscription_id = nil
+	m.clearedFields[planagreement.FieldTenantSubscriptionID] = struct{}{}
+}
+
+// TenantSubscriptionIDCleared returns if the "tenant_subscription_id" field was cleared in this mutation.
+func (m *PlanAgreementMutation) TenantSubscriptionIDCleared() bool {
+	_, ok := m.clearedFields[planagreement.FieldTenantSubscriptionID]
+	return ok
+}
+
+// ResetTenantSubscriptionID resets all changes to the "tenant_subscription_id" field.
+func (m *PlanAgreementMutation) ResetTenantSubscriptionID() {
+	m.tenant_subscription_id = nil
+	delete(m.clearedFields, planagreement.FieldTenantSubscriptionID)
+}
+
+// SetSource sets the "source" field.
+func (m *PlanAgreementMutation) SetSource(pl planagreement.Source) {
+	m.source = &pl
+}
+
+// Source returns the value of the "source" field in the mutation.
+func (m *PlanAgreementMutation) Source() (r planagreement.Source, exists bool) {
+	v := m.source
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSource returns the old "source" field's value of the PlanAgreement entity.
+// If the PlanAgreement object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PlanAgreementMutation) OldSource(ctx context.Context) (v planagreement.Source, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSource is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSource requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSource: %w", err)
+	}
+	return oldValue.Source, nil
+}
+
+// ResetSource resets all changes to the "source" field.
+func (m *PlanAgreementMutation) ResetSource() {
+	m.source = nil
+}
+
+// SetTermsVersion sets the "terms_version" field.
+func (m *PlanAgreementMutation) SetTermsVersion(s string) {
+	m.terms_version = &s
+}
+
+// TermsVersion returns the value of the "terms_version" field in the mutation.
+func (m *PlanAgreementMutation) TermsVersion() (r string, exists bool) {
+	v := m.terms_version
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTermsVersion returns the old "terms_version" field's value of the PlanAgreement entity.
+// If the PlanAgreement object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PlanAgreementMutation) OldTermsVersion(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTermsVersion is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTermsVersion requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTermsVersion: %w", err)
+	}
+	return oldValue.TermsVersion, nil
+}
+
+// ResetTermsVersion resets all changes to the "terms_version" field.
+func (m *PlanAgreementMutation) ResetTermsVersion() {
+	m.terms_version = nil
+}
+
+// SetPlanID sets the "plan_id" field.
+func (m *PlanAgreementMutation) SetPlanID(u uuid.UUID) {
+	m.plan_id = &u
+}
+
+// PlanID returns the value of the "plan_id" field in the mutation.
+func (m *PlanAgreementMutation) PlanID() (r uuid.UUID, exists bool) {
+	v := m.plan_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPlanID returns the old "plan_id" field's value of the PlanAgreement entity.
+// If the PlanAgreement object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PlanAgreementMutation) OldPlanID(ctx context.Context) (v uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPlanID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPlanID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPlanID: %w", err)
+	}
+	return oldValue.PlanID, nil
+}
+
+// ResetPlanID resets all changes to the "plan_id" field.
+func (m *PlanAgreementMutation) ResetPlanID() {
+	m.plan_id = nil
+}
+
+// SetPlanCode sets the "plan_code" field.
+func (m *PlanAgreementMutation) SetPlanCode(s string) {
+	m.plan_code = &s
+}
+
+// PlanCode returns the value of the "plan_code" field in the mutation.
+func (m *PlanAgreementMutation) PlanCode() (r string, exists bool) {
+	v := m.plan_code
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPlanCode returns the old "plan_code" field's value of the PlanAgreement entity.
+// If the PlanAgreement object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PlanAgreementMutation) OldPlanCode(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPlanCode is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPlanCode requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPlanCode: %w", err)
+	}
+	return oldValue.PlanCode, nil
+}
+
+// ResetPlanCode resets all changes to the "plan_code" field.
+func (m *PlanAgreementMutation) ResetPlanCode() {
+	m.plan_code = nil
+}
+
+// SetPlanName sets the "plan_name" field.
+func (m *PlanAgreementMutation) SetPlanName(s string) {
+	m.plan_name = &s
+}
+
+// PlanName returns the value of the "plan_name" field in the mutation.
+func (m *PlanAgreementMutation) PlanName() (r string, exists bool) {
+	v := m.plan_name
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPlanName returns the old "plan_name" field's value of the PlanAgreement entity.
+// If the PlanAgreement object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PlanAgreementMutation) OldPlanName(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPlanName is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPlanName requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPlanName: %w", err)
+	}
+	return oldValue.PlanName, nil
+}
+
+// ResetPlanName resets all changes to the "plan_name" field.
+func (m *PlanAgreementMutation) ResetPlanName() {
+	m.plan_name = nil
+}
+
+// SetPrice sets the "price" field.
+func (m *PlanAgreementMutation) SetPrice(f float64) {
+	m.price = &f
+	m.addprice = nil
+}
+
+// Price returns the value of the "price" field in the mutation.
+func (m *PlanAgreementMutation) Price() (r float64, exists bool) {
+	v := m.price
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPrice returns the old "price" field's value of the PlanAgreement entity.
+// If the PlanAgreement object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PlanAgreementMutation) OldPrice(ctx context.Context) (v float64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPrice is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPrice requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPrice: %w", err)
+	}
+	return oldValue.Price, nil
+}
+
+// AddPrice adds f to the "price" field.
+func (m *PlanAgreementMutation) AddPrice(f float64) {
+	if m.addprice != nil {
+		*m.addprice += f
+	} else {
+		m.addprice = &f
+	}
+}
+
+// AddedPrice returns the value that was added to the "price" field in this mutation.
+func (m *PlanAgreementMutation) AddedPrice() (r float64, exists bool) {
+	v := m.addprice
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetPrice resets all changes to the "price" field.
+func (m *PlanAgreementMutation) ResetPrice() {
+	m.price = nil
+	m.addprice = nil
+}
+
+// SetCurrency sets the "currency" field.
+func (m *PlanAgreementMutation) SetCurrency(s string) {
+	m.currency = &s
+}
+
+// Currency returns the value of the "currency" field in the mutation.
+func (m *PlanAgreementMutation) Currency() (r string, exists bool) {
+	v := m.currency
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCurrency returns the old "currency" field's value of the PlanAgreement entity.
+// If the PlanAgreement object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PlanAgreementMutation) OldCurrency(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCurrency is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCurrency requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCurrency: %w", err)
+	}
+	return oldValue.Currency, nil
+}
+
+// ResetCurrency resets all changes to the "currency" field.
+func (m *PlanAgreementMutation) ResetCurrency() {
+	m.currency = nil
+}
+
+// SetBillingCycle sets the "billing_cycle" field.
+func (m *PlanAgreementMutation) SetBillingCycle(s string) {
+	m.billing_cycle = &s
+}
+
+// BillingCycle returns the value of the "billing_cycle" field in the mutation.
+func (m *PlanAgreementMutation) BillingCycle() (r string, exists bool) {
+	v := m.billing_cycle
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldBillingCycle returns the old "billing_cycle" field's value of the PlanAgreement entity.
+// If the PlanAgreement object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PlanAgreementMutation) OldBillingCycle(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldBillingCycle is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldBillingCycle requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldBillingCycle: %w", err)
+	}
+	return oldValue.BillingCycle, nil
+}
+
+// ResetBillingCycle resets all changes to the "billing_cycle" field.
+func (m *PlanAgreementMutation) ResetBillingCycle() {
+	m.billing_cycle = nil
+}
+
+// SetDocument sets the "document" field.
+func (m *PlanAgreementMutation) SetDocument(s string) {
+	m.document = &s
+}
+
+// Document returns the value of the "document" field in the mutation.
+func (m *PlanAgreementMutation) Document() (r string, exists bool) {
+	v := m.document
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDocument returns the old "document" field's value of the PlanAgreement entity.
+// If the PlanAgreement object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PlanAgreementMutation) OldDocument(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDocument is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDocument requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDocument: %w", err)
+	}
+	return oldValue.Document, nil
+}
+
+// ResetDocument resets all changes to the "document" field.
+func (m *PlanAgreementMutation) ResetDocument() {
+	m.document = nil
+}
+
+// SetDocumentSha256 sets the "document_sha256" field.
+func (m *PlanAgreementMutation) SetDocumentSha256(s string) {
+	m.document_sha256 = &s
+}
+
+// DocumentSha256 returns the value of the "document_sha256" field in the mutation.
+func (m *PlanAgreementMutation) DocumentSha256() (r string, exists bool) {
+	v := m.document_sha256
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDocumentSha256 returns the old "document_sha256" field's value of the PlanAgreement entity.
+// If the PlanAgreement object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PlanAgreementMutation) OldDocumentSha256(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDocumentSha256 is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDocumentSha256 requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDocumentSha256: %w", err)
+	}
+	return oldValue.DocumentSha256, nil
+}
+
+// ResetDocumentSha256 resets all changes to the "document_sha256" field.
+func (m *PlanAgreementMutation) ResetDocumentSha256() {
+	m.document_sha256 = nil
+}
+
+// SetPdf sets the "pdf" field.
+func (m *PlanAgreementMutation) SetPdf(b []byte) {
+	m.pdf = &b
+}
+
+// Pdf returns the value of the "pdf" field in the mutation.
+func (m *PlanAgreementMutation) Pdf() (r []byte, exists bool) {
+	v := m.pdf
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPdf returns the old "pdf" field's value of the PlanAgreement entity.
+// If the PlanAgreement object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PlanAgreementMutation) OldPdf(ctx context.Context) (v []byte, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPdf is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPdf requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPdf: %w", err)
+	}
+	return oldValue.Pdf, nil
+}
+
+// ResetPdf resets all changes to the "pdf" field.
+func (m *PlanAgreementMutation) ResetPdf() {
+	m.pdf = nil
+}
+
+// SetPdfSha256 sets the "pdf_sha256" field.
+func (m *PlanAgreementMutation) SetPdfSha256(s string) {
+	m.pdf_sha256 = &s
+}
+
+// PdfSha256 returns the value of the "pdf_sha256" field in the mutation.
+func (m *PlanAgreementMutation) PdfSha256() (r string, exists bool) {
+	v := m.pdf_sha256
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPdfSha256 returns the old "pdf_sha256" field's value of the PlanAgreement entity.
+// If the PlanAgreement object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PlanAgreementMutation) OldPdfSha256(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPdfSha256 is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPdfSha256 requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPdfSha256: %w", err)
+	}
+	return oldValue.PdfSha256, nil
+}
+
+// ResetPdfSha256 resets all changes to the "pdf_sha256" field.
+func (m *PlanAgreementMutation) ResetPdfSha256() {
+	m.pdf_sha256 = nil
+}
+
+// SetAcceptedBy sets the "accepted_by" field.
+func (m *PlanAgreementMutation) SetAcceptedBy(u uuid.UUID) {
+	m.accepted_by = &u
+}
+
+// AcceptedBy returns the value of the "accepted_by" field in the mutation.
+func (m *PlanAgreementMutation) AcceptedBy() (r uuid.UUID, exists bool) {
+	v := m.accepted_by
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAcceptedBy returns the old "accepted_by" field's value of the PlanAgreement entity.
+// If the PlanAgreement object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PlanAgreementMutation) OldAcceptedBy(ctx context.Context) (v uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAcceptedBy is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAcceptedBy requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAcceptedBy: %w", err)
+	}
+	return oldValue.AcceptedBy, nil
+}
+
+// ResetAcceptedBy resets all changes to the "accepted_by" field.
+func (m *PlanAgreementMutation) ResetAcceptedBy() {
+	m.accepted_by = nil
+}
+
+// SetSignerName sets the "signer_name" field.
+func (m *PlanAgreementMutation) SetSignerName(s string) {
+	m.signer_name = &s
+}
+
+// SignerName returns the value of the "signer_name" field in the mutation.
+func (m *PlanAgreementMutation) SignerName() (r string, exists bool) {
+	v := m.signer_name
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSignerName returns the old "signer_name" field's value of the PlanAgreement entity.
+// If the PlanAgreement object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PlanAgreementMutation) OldSignerName(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSignerName is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSignerName requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSignerName: %w", err)
+	}
+	return oldValue.SignerName, nil
+}
+
+// ResetSignerName resets all changes to the "signer_name" field.
+func (m *PlanAgreementMutation) ResetSignerName() {
+	m.signer_name = nil
+}
+
+// SetSignerTitle sets the "signer_title" field.
+func (m *PlanAgreementMutation) SetSignerTitle(s string) {
+	m.signer_title = &s
+}
+
+// SignerTitle returns the value of the "signer_title" field in the mutation.
+func (m *PlanAgreementMutation) SignerTitle() (r string, exists bool) {
+	v := m.signer_title
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSignerTitle returns the old "signer_title" field's value of the PlanAgreement entity.
+// If the PlanAgreement object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PlanAgreementMutation) OldSignerTitle(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSignerTitle is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSignerTitle requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSignerTitle: %w", err)
+	}
+	return oldValue.SignerTitle, nil
+}
+
+// ResetSignerTitle resets all changes to the "signer_title" field.
+func (m *PlanAgreementMutation) ResetSignerTitle() {
+	m.signer_title = nil
+}
+
+// SetSignerEmail sets the "signer_email" field.
+func (m *PlanAgreementMutation) SetSignerEmail(s string) {
+	m.signer_email = &s
+}
+
+// SignerEmail returns the value of the "signer_email" field in the mutation.
+func (m *PlanAgreementMutation) SignerEmail() (r string, exists bool) {
+	v := m.signer_email
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSignerEmail returns the old "signer_email" field's value of the PlanAgreement entity.
+// If the PlanAgreement object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PlanAgreementMutation) OldSignerEmail(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSignerEmail is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSignerEmail requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSignerEmail: %w", err)
+	}
+	return oldValue.SignerEmail, nil
+}
+
+// ResetSignerEmail resets all changes to the "signer_email" field.
+func (m *PlanAgreementMutation) ResetSignerEmail() {
+	m.signer_email = nil
+}
+
+// SetStatement sets the "statement" field.
+func (m *PlanAgreementMutation) SetStatement(s string) {
+	m.statement = &s
+}
+
+// Statement returns the value of the "statement" field in the mutation.
+func (m *PlanAgreementMutation) Statement() (r string, exists bool) {
+	v := m.statement
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldStatement returns the old "statement" field's value of the PlanAgreement entity.
+// If the PlanAgreement object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PlanAgreementMutation) OldStatement(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldStatement is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldStatement requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldStatement: %w", err)
+	}
+	return oldValue.Statement, nil
+}
+
+// ResetStatement resets all changes to the "statement" field.
+func (m *PlanAgreementMutation) ResetStatement() {
+	m.statement = nil
+}
+
+// SetAcceptedAt sets the "accepted_at" field.
+func (m *PlanAgreementMutation) SetAcceptedAt(t time.Time) {
+	m.accepted_at = &t
+}
+
+// AcceptedAt returns the value of the "accepted_at" field in the mutation.
+func (m *PlanAgreementMutation) AcceptedAt() (r time.Time, exists bool) {
+	v := m.accepted_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAcceptedAt returns the old "accepted_at" field's value of the PlanAgreement entity.
+// If the PlanAgreement object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PlanAgreementMutation) OldAcceptedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAcceptedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAcceptedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAcceptedAt: %w", err)
+	}
+	return oldValue.AcceptedAt, nil
+}
+
+// ResetAcceptedAt resets all changes to the "accepted_at" field.
+func (m *PlanAgreementMutation) ResetAcceptedAt() {
+	m.accepted_at = nil
+}
+
+// SetIPAddress sets the "ip_address" field.
+func (m *PlanAgreementMutation) SetIPAddress(s string) {
+	m.ip_address = &s
+}
+
+// IPAddress returns the value of the "ip_address" field in the mutation.
+func (m *PlanAgreementMutation) IPAddress() (r string, exists bool) {
+	v := m.ip_address
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldIPAddress returns the old "ip_address" field's value of the PlanAgreement entity.
+// If the PlanAgreement object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PlanAgreementMutation) OldIPAddress(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldIPAddress is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldIPAddress requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldIPAddress: %w", err)
+	}
+	return oldValue.IPAddress, nil
+}
+
+// ResetIPAddress resets all changes to the "ip_address" field.
+func (m *PlanAgreementMutation) ResetIPAddress() {
+	m.ip_address = nil
+}
+
+// SetUserAgent sets the "user_agent" field.
+func (m *PlanAgreementMutation) SetUserAgent(s string) {
+	m.user_agent = &s
+}
+
+// UserAgent returns the value of the "user_agent" field in the mutation.
+func (m *PlanAgreementMutation) UserAgent() (r string, exists bool) {
+	v := m.user_agent
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUserAgent returns the old "user_agent" field's value of the PlanAgreement entity.
+// If the PlanAgreement object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PlanAgreementMutation) OldUserAgent(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUserAgent is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUserAgent requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUserAgent: %w", err)
+	}
+	return oldValue.UserAgent, nil
+}
+
+// ResetUserAgent resets all changes to the "user_agent" field.
+func (m *PlanAgreementMutation) ResetUserAgent() {
+	m.user_agent = nil
+}
+
+// SetMailAttempts sets the "mail_attempts" field.
+func (m *PlanAgreementMutation) SetMailAttempts(i int) {
+	m.mail_attempts = &i
+	m.addmail_attempts = nil
+}
+
+// MailAttempts returns the value of the "mail_attempts" field in the mutation.
+func (m *PlanAgreementMutation) MailAttempts() (r int, exists bool) {
+	v := m.mail_attempts
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMailAttempts returns the old "mail_attempts" field's value of the PlanAgreement entity.
+// If the PlanAgreement object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PlanAgreementMutation) OldMailAttempts(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMailAttempts is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMailAttempts requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMailAttempts: %w", err)
+	}
+	return oldValue.MailAttempts, nil
+}
+
+// AddMailAttempts adds i to the "mail_attempts" field.
+func (m *PlanAgreementMutation) AddMailAttempts(i int) {
+	if m.addmail_attempts != nil {
+		*m.addmail_attempts += i
+	} else {
+		m.addmail_attempts = &i
+	}
+}
+
+// AddedMailAttempts returns the value that was added to the "mail_attempts" field in this mutation.
+func (m *PlanAgreementMutation) AddedMailAttempts() (r int, exists bool) {
+	v := m.addmail_attempts
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetMailAttempts resets all changes to the "mail_attempts" field.
+func (m *PlanAgreementMutation) ResetMailAttempts() {
+	m.mail_attempts = nil
+	m.addmail_attempts = nil
+}
+
+// SetMailNextAt sets the "mail_next_at" field.
+func (m *PlanAgreementMutation) SetMailNextAt(t time.Time) {
+	m.mail_next_at = &t
+}
+
+// MailNextAt returns the value of the "mail_next_at" field in the mutation.
+func (m *PlanAgreementMutation) MailNextAt() (r time.Time, exists bool) {
+	v := m.mail_next_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMailNextAt returns the old "mail_next_at" field's value of the PlanAgreement entity.
+// If the PlanAgreement object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PlanAgreementMutation) OldMailNextAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMailNextAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMailNextAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMailNextAt: %w", err)
+	}
+	return oldValue.MailNextAt, nil
+}
+
+// ClearMailNextAt clears the value of the "mail_next_at" field.
+func (m *PlanAgreementMutation) ClearMailNextAt() {
+	m.mail_next_at = nil
+	m.clearedFields[planagreement.FieldMailNextAt] = struct{}{}
+}
+
+// MailNextAtCleared returns if the "mail_next_at" field was cleared in this mutation.
+func (m *PlanAgreementMutation) MailNextAtCleared() bool {
+	_, ok := m.clearedFields[planagreement.FieldMailNextAt]
+	return ok
+}
+
+// ResetMailNextAt resets all changes to the "mail_next_at" field.
+func (m *PlanAgreementMutation) ResetMailNextAt() {
+	m.mail_next_at = nil
+	delete(m.clearedFields, planagreement.FieldMailNextAt)
+}
+
+// SetMailedAt sets the "mailed_at" field.
+func (m *PlanAgreementMutation) SetMailedAt(t time.Time) {
+	m.mailed_at = &t
+}
+
+// MailedAt returns the value of the "mailed_at" field in the mutation.
+func (m *PlanAgreementMutation) MailedAt() (r time.Time, exists bool) {
+	v := m.mailed_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMailedAt returns the old "mailed_at" field's value of the PlanAgreement entity.
+// If the PlanAgreement object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PlanAgreementMutation) OldMailedAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMailedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMailedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMailedAt: %w", err)
+	}
+	return oldValue.MailedAt, nil
+}
+
+// ClearMailedAt clears the value of the "mailed_at" field.
+func (m *PlanAgreementMutation) ClearMailedAt() {
+	m.mailed_at = nil
+	m.clearedFields[planagreement.FieldMailedAt] = struct{}{}
+}
+
+// MailedAtCleared returns if the "mailed_at" field was cleared in this mutation.
+func (m *PlanAgreementMutation) MailedAtCleared() bool {
+	_, ok := m.clearedFields[planagreement.FieldMailedAt]
+	return ok
+}
+
+// ResetMailedAt resets all changes to the "mailed_at" field.
+func (m *PlanAgreementMutation) ResetMailedAt() {
+	m.mailed_at = nil
+	delete(m.clearedFields, planagreement.FieldMailedAt)
+}
+
+// SetMailError sets the "mail_error" field.
+func (m *PlanAgreementMutation) SetMailError(s string) {
+	m.mail_error = &s
+}
+
+// MailError returns the value of the "mail_error" field in the mutation.
+func (m *PlanAgreementMutation) MailError() (r string, exists bool) {
+	v := m.mail_error
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMailError returns the old "mail_error" field's value of the PlanAgreement entity.
+// If the PlanAgreement object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PlanAgreementMutation) OldMailError(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMailError is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMailError requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMailError: %w", err)
+	}
+	return oldValue.MailError, nil
+}
+
+// ResetMailError resets all changes to the "mail_error" field.
+func (m *PlanAgreementMutation) ResetMailError() {
+	m.mail_error = nil
+}
+
+// Where appends a list predicates to the PlanAgreementMutation builder.
+func (m *PlanAgreementMutation) Where(ps ...predicate.PlanAgreement) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the PlanAgreementMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *PlanAgreementMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.PlanAgreement, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *PlanAgreementMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *PlanAgreementMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (PlanAgreement).
+func (m *PlanAgreementMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *PlanAgreementMutation) Fields() []string {
+	fields := make([]string, 0, 26)
+	if m.tenant_id != nil {
+		fields = append(fields, planagreement.FieldTenantID)
+	}
+	if m.tenant_subscription_id != nil {
+		fields = append(fields, planagreement.FieldTenantSubscriptionID)
+	}
+	if m.source != nil {
+		fields = append(fields, planagreement.FieldSource)
+	}
+	if m.terms_version != nil {
+		fields = append(fields, planagreement.FieldTermsVersion)
+	}
+	if m.plan_id != nil {
+		fields = append(fields, planagreement.FieldPlanID)
+	}
+	if m.plan_code != nil {
+		fields = append(fields, planagreement.FieldPlanCode)
+	}
+	if m.plan_name != nil {
+		fields = append(fields, planagreement.FieldPlanName)
+	}
+	if m.price != nil {
+		fields = append(fields, planagreement.FieldPrice)
+	}
+	if m.currency != nil {
+		fields = append(fields, planagreement.FieldCurrency)
+	}
+	if m.billing_cycle != nil {
+		fields = append(fields, planagreement.FieldBillingCycle)
+	}
+	if m.document != nil {
+		fields = append(fields, planagreement.FieldDocument)
+	}
+	if m.document_sha256 != nil {
+		fields = append(fields, planagreement.FieldDocumentSha256)
+	}
+	if m.pdf != nil {
+		fields = append(fields, planagreement.FieldPdf)
+	}
+	if m.pdf_sha256 != nil {
+		fields = append(fields, planagreement.FieldPdfSha256)
+	}
+	if m.accepted_by != nil {
+		fields = append(fields, planagreement.FieldAcceptedBy)
+	}
+	if m.signer_name != nil {
+		fields = append(fields, planagreement.FieldSignerName)
+	}
+	if m.signer_title != nil {
+		fields = append(fields, planagreement.FieldSignerTitle)
+	}
+	if m.signer_email != nil {
+		fields = append(fields, planagreement.FieldSignerEmail)
+	}
+	if m.statement != nil {
+		fields = append(fields, planagreement.FieldStatement)
+	}
+	if m.accepted_at != nil {
+		fields = append(fields, planagreement.FieldAcceptedAt)
+	}
+	if m.ip_address != nil {
+		fields = append(fields, planagreement.FieldIPAddress)
+	}
+	if m.user_agent != nil {
+		fields = append(fields, planagreement.FieldUserAgent)
+	}
+	if m.mail_attempts != nil {
+		fields = append(fields, planagreement.FieldMailAttempts)
+	}
+	if m.mail_next_at != nil {
+		fields = append(fields, planagreement.FieldMailNextAt)
+	}
+	if m.mailed_at != nil {
+		fields = append(fields, planagreement.FieldMailedAt)
+	}
+	if m.mail_error != nil {
+		fields = append(fields, planagreement.FieldMailError)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *PlanAgreementMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case planagreement.FieldTenantID:
+		return m.TenantID()
+	case planagreement.FieldTenantSubscriptionID:
+		return m.TenantSubscriptionID()
+	case planagreement.FieldSource:
+		return m.Source()
+	case planagreement.FieldTermsVersion:
+		return m.TermsVersion()
+	case planagreement.FieldPlanID:
+		return m.PlanID()
+	case planagreement.FieldPlanCode:
+		return m.PlanCode()
+	case planagreement.FieldPlanName:
+		return m.PlanName()
+	case planagreement.FieldPrice:
+		return m.Price()
+	case planagreement.FieldCurrency:
+		return m.Currency()
+	case planagreement.FieldBillingCycle:
+		return m.BillingCycle()
+	case planagreement.FieldDocument:
+		return m.Document()
+	case planagreement.FieldDocumentSha256:
+		return m.DocumentSha256()
+	case planagreement.FieldPdf:
+		return m.Pdf()
+	case planagreement.FieldPdfSha256:
+		return m.PdfSha256()
+	case planagreement.FieldAcceptedBy:
+		return m.AcceptedBy()
+	case planagreement.FieldSignerName:
+		return m.SignerName()
+	case planagreement.FieldSignerTitle:
+		return m.SignerTitle()
+	case planagreement.FieldSignerEmail:
+		return m.SignerEmail()
+	case planagreement.FieldStatement:
+		return m.Statement()
+	case planagreement.FieldAcceptedAt:
+		return m.AcceptedAt()
+	case planagreement.FieldIPAddress:
+		return m.IPAddress()
+	case planagreement.FieldUserAgent:
+		return m.UserAgent()
+	case planagreement.FieldMailAttempts:
+		return m.MailAttempts()
+	case planagreement.FieldMailNextAt:
+		return m.MailNextAt()
+	case planagreement.FieldMailedAt:
+		return m.MailedAt()
+	case planagreement.FieldMailError:
+		return m.MailError()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *PlanAgreementMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case planagreement.FieldTenantID:
+		return m.OldTenantID(ctx)
+	case planagreement.FieldTenantSubscriptionID:
+		return m.OldTenantSubscriptionID(ctx)
+	case planagreement.FieldSource:
+		return m.OldSource(ctx)
+	case planagreement.FieldTermsVersion:
+		return m.OldTermsVersion(ctx)
+	case planagreement.FieldPlanID:
+		return m.OldPlanID(ctx)
+	case planagreement.FieldPlanCode:
+		return m.OldPlanCode(ctx)
+	case planagreement.FieldPlanName:
+		return m.OldPlanName(ctx)
+	case planagreement.FieldPrice:
+		return m.OldPrice(ctx)
+	case planagreement.FieldCurrency:
+		return m.OldCurrency(ctx)
+	case planagreement.FieldBillingCycle:
+		return m.OldBillingCycle(ctx)
+	case planagreement.FieldDocument:
+		return m.OldDocument(ctx)
+	case planagreement.FieldDocumentSha256:
+		return m.OldDocumentSha256(ctx)
+	case planagreement.FieldPdf:
+		return m.OldPdf(ctx)
+	case planagreement.FieldPdfSha256:
+		return m.OldPdfSha256(ctx)
+	case planagreement.FieldAcceptedBy:
+		return m.OldAcceptedBy(ctx)
+	case planagreement.FieldSignerName:
+		return m.OldSignerName(ctx)
+	case planagreement.FieldSignerTitle:
+		return m.OldSignerTitle(ctx)
+	case planagreement.FieldSignerEmail:
+		return m.OldSignerEmail(ctx)
+	case planagreement.FieldStatement:
+		return m.OldStatement(ctx)
+	case planagreement.FieldAcceptedAt:
+		return m.OldAcceptedAt(ctx)
+	case planagreement.FieldIPAddress:
+		return m.OldIPAddress(ctx)
+	case planagreement.FieldUserAgent:
+		return m.OldUserAgent(ctx)
+	case planagreement.FieldMailAttempts:
+		return m.OldMailAttempts(ctx)
+	case planagreement.FieldMailNextAt:
+		return m.OldMailNextAt(ctx)
+	case planagreement.FieldMailedAt:
+		return m.OldMailedAt(ctx)
+	case planagreement.FieldMailError:
+		return m.OldMailError(ctx)
+	}
+	return nil, fmt.Errorf("unknown PlanAgreement field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *PlanAgreementMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case planagreement.FieldTenantID:
+		v, ok := value.(uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTenantID(v)
+		return nil
+	case planagreement.FieldTenantSubscriptionID:
+		v, ok := value.(uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTenantSubscriptionID(v)
+		return nil
+	case planagreement.FieldSource:
+		v, ok := value.(planagreement.Source)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSource(v)
+		return nil
+	case planagreement.FieldTermsVersion:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTermsVersion(v)
+		return nil
+	case planagreement.FieldPlanID:
+		v, ok := value.(uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPlanID(v)
+		return nil
+	case planagreement.FieldPlanCode:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPlanCode(v)
+		return nil
+	case planagreement.FieldPlanName:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPlanName(v)
+		return nil
+	case planagreement.FieldPrice:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPrice(v)
+		return nil
+	case planagreement.FieldCurrency:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCurrency(v)
+		return nil
+	case planagreement.FieldBillingCycle:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetBillingCycle(v)
+		return nil
+	case planagreement.FieldDocument:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDocument(v)
+		return nil
+	case planagreement.FieldDocumentSha256:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDocumentSha256(v)
+		return nil
+	case planagreement.FieldPdf:
+		v, ok := value.([]byte)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPdf(v)
+		return nil
+	case planagreement.FieldPdfSha256:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPdfSha256(v)
+		return nil
+	case planagreement.FieldAcceptedBy:
+		v, ok := value.(uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAcceptedBy(v)
+		return nil
+	case planagreement.FieldSignerName:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSignerName(v)
+		return nil
+	case planagreement.FieldSignerTitle:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSignerTitle(v)
+		return nil
+	case planagreement.FieldSignerEmail:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSignerEmail(v)
+		return nil
+	case planagreement.FieldStatement:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetStatement(v)
+		return nil
+	case planagreement.FieldAcceptedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAcceptedAt(v)
+		return nil
+	case planagreement.FieldIPAddress:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetIPAddress(v)
+		return nil
+	case planagreement.FieldUserAgent:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUserAgent(v)
+		return nil
+	case planagreement.FieldMailAttempts:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMailAttempts(v)
+		return nil
+	case planagreement.FieldMailNextAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMailNextAt(v)
+		return nil
+	case planagreement.FieldMailedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMailedAt(v)
+		return nil
+	case planagreement.FieldMailError:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMailError(v)
+		return nil
+	}
+	return fmt.Errorf("unknown PlanAgreement field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *PlanAgreementMutation) AddedFields() []string {
+	var fields []string
+	if m.addprice != nil {
+		fields = append(fields, planagreement.FieldPrice)
+	}
+	if m.addmail_attempts != nil {
+		fields = append(fields, planagreement.FieldMailAttempts)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *PlanAgreementMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case planagreement.FieldPrice:
+		return m.AddedPrice()
+	case planagreement.FieldMailAttempts:
+		return m.AddedMailAttempts()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *PlanAgreementMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case planagreement.FieldPrice:
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddPrice(v)
+		return nil
+	case planagreement.FieldMailAttempts:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddMailAttempts(v)
+		return nil
+	}
+	return fmt.Errorf("unknown PlanAgreement numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *PlanAgreementMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(planagreement.FieldTenantSubscriptionID) {
+		fields = append(fields, planagreement.FieldTenantSubscriptionID)
+	}
+	if m.FieldCleared(planagreement.FieldMailNextAt) {
+		fields = append(fields, planagreement.FieldMailNextAt)
+	}
+	if m.FieldCleared(planagreement.FieldMailedAt) {
+		fields = append(fields, planagreement.FieldMailedAt)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *PlanAgreementMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *PlanAgreementMutation) ClearField(name string) error {
+	switch name {
+	case planagreement.FieldTenantSubscriptionID:
+		m.ClearTenantSubscriptionID()
+		return nil
+	case planagreement.FieldMailNextAt:
+		m.ClearMailNextAt()
+		return nil
+	case planagreement.FieldMailedAt:
+		m.ClearMailedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown PlanAgreement nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *PlanAgreementMutation) ResetField(name string) error {
+	switch name {
+	case planagreement.FieldTenantID:
+		m.ResetTenantID()
+		return nil
+	case planagreement.FieldTenantSubscriptionID:
+		m.ResetTenantSubscriptionID()
+		return nil
+	case planagreement.FieldSource:
+		m.ResetSource()
+		return nil
+	case planagreement.FieldTermsVersion:
+		m.ResetTermsVersion()
+		return nil
+	case planagreement.FieldPlanID:
+		m.ResetPlanID()
+		return nil
+	case planagreement.FieldPlanCode:
+		m.ResetPlanCode()
+		return nil
+	case planagreement.FieldPlanName:
+		m.ResetPlanName()
+		return nil
+	case planagreement.FieldPrice:
+		m.ResetPrice()
+		return nil
+	case planagreement.FieldCurrency:
+		m.ResetCurrency()
+		return nil
+	case planagreement.FieldBillingCycle:
+		m.ResetBillingCycle()
+		return nil
+	case planagreement.FieldDocument:
+		m.ResetDocument()
+		return nil
+	case planagreement.FieldDocumentSha256:
+		m.ResetDocumentSha256()
+		return nil
+	case planagreement.FieldPdf:
+		m.ResetPdf()
+		return nil
+	case planagreement.FieldPdfSha256:
+		m.ResetPdfSha256()
+		return nil
+	case planagreement.FieldAcceptedBy:
+		m.ResetAcceptedBy()
+		return nil
+	case planagreement.FieldSignerName:
+		m.ResetSignerName()
+		return nil
+	case planagreement.FieldSignerTitle:
+		m.ResetSignerTitle()
+		return nil
+	case planagreement.FieldSignerEmail:
+		m.ResetSignerEmail()
+		return nil
+	case planagreement.FieldStatement:
+		m.ResetStatement()
+		return nil
+	case planagreement.FieldAcceptedAt:
+		m.ResetAcceptedAt()
+		return nil
+	case planagreement.FieldIPAddress:
+		m.ResetIPAddress()
+		return nil
+	case planagreement.FieldUserAgent:
+		m.ResetUserAgent()
+		return nil
+	case planagreement.FieldMailAttempts:
+		m.ResetMailAttempts()
+		return nil
+	case planagreement.FieldMailNextAt:
+		m.ResetMailNextAt()
+		return nil
+	case planagreement.FieldMailedAt:
+		m.ResetMailedAt()
+		return nil
+	case planagreement.FieldMailError:
+		m.ResetMailError()
+		return nil
+	}
+	return fmt.Errorf("unknown PlanAgreement field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *PlanAgreementMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *PlanAgreementMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *PlanAgreementMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *PlanAgreementMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *PlanAgreementMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *PlanAgreementMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *PlanAgreementMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown PlanAgreement unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *PlanAgreementMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown PlanAgreement edge %s", name)
 }
 
 // PlanFeatureMutation represents an operation that mutates the PlanFeature nodes in the graph.

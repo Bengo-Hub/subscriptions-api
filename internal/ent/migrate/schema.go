@@ -510,6 +510,54 @@ var (
 			},
 		},
 	}
+	// PlanAgreementsColumns holds the columns for the "plan_agreements" table.
+	PlanAgreementsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeUUID},
+		{Name: "tenant_id", Type: field.TypeUUID},
+		{Name: "tenant_subscription_id", Type: field.TypeUUID, Nullable: true},
+		{Name: "source", Type: field.TypeEnum, Enums: []string{"dashboard", "checkout"}},
+		{Name: "terms_version", Type: field.TypeString},
+		{Name: "plan_id", Type: field.TypeUUID},
+		{Name: "plan_code", Type: field.TypeString},
+		{Name: "plan_name", Type: field.TypeString},
+		{Name: "price", Type: field.TypeFloat64},
+		{Name: "currency", Type: field.TypeString, Default: "KES"},
+		{Name: "billing_cycle", Type: field.TypeString},
+		{Name: "document", Type: field.TypeString, Size: 2147483647},
+		{Name: "document_sha256", Type: field.TypeString, Size: 64},
+		{Name: "pdf", Type: field.TypeBytes},
+		{Name: "pdf_sha256", Type: field.TypeString, Size: 64},
+		{Name: "accepted_by", Type: field.TypeUUID},
+		{Name: "signer_name", Type: field.TypeString},
+		{Name: "signer_title", Type: field.TypeString},
+		{Name: "signer_email", Type: field.TypeString},
+		{Name: "statement", Type: field.TypeString, Size: 2147483647},
+		{Name: "accepted_at", Type: field.TypeTime},
+		{Name: "ip_address", Type: field.TypeString, Default: ""},
+		{Name: "user_agent", Type: field.TypeString, Size: 2147483647, Default: ""},
+		{Name: "mail_attempts", Type: field.TypeInt, Default: 0},
+		{Name: "mail_next_at", Type: field.TypeTime, Nullable: true},
+		{Name: "mailed_at", Type: field.TypeTime, Nullable: true},
+		{Name: "mail_error", Type: field.TypeString, Default: ""},
+	}
+	// PlanAgreementsTable holds the schema information for the "plan_agreements" table.
+	PlanAgreementsTable = &schema.Table{
+		Name:       "plan_agreements",
+		Columns:    PlanAgreementsColumns,
+		PrimaryKey: []*schema.Column{PlanAgreementsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "planagreement_tenant_id_accepted_at",
+				Unique:  false,
+				Columns: []*schema.Column{PlanAgreementsColumns[1], PlanAgreementsColumns[20]},
+			},
+			{
+				Name:    "planagreement_mail_next_at",
+				Unique:  false,
+				Columns: []*schema.Column{PlanAgreementsColumns[24]},
+			},
+		},
+	}
 	// PlanFeaturesColumns holds the columns for the "plan_features" table.
 	PlanFeaturesColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeUUID},
@@ -1580,6 +1628,7 @@ var (
 		FeatureDefinitionsTable,
 		OutboxEventsTable,
 		OverageChargesTable,
+		PlanAgreementsTable,
 		PlanFeaturesTable,
 		PlanPricingHistoriesTable,
 		ProductsTable,

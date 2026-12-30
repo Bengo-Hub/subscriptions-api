@@ -225,6 +225,35 @@ func (s *Service) GetSubscriptionResult(ctx context.Context, tenantID uuid.UUID)
 	return result, nil
 }
 
+// PlanEntitlements returns the features and limits plan planID gives the company together with its
+// add-on plans and single feature grants: the same union and highest limit as
+// GetSubscriptionResult, without an upgrade trial. subID is uuid.Nil before the first
+// subscription. A lookup that fails is an error, because a plan agreement must not leave out
+// something the company has.
+func (s *Service) PlanEntitlements(ctx context.Context, tenantID, subID, planID uuid.UUID) (features []string, limits map[string]int, err error) {
+	plan, err := s.loadPlanWithFeatures(ctx, planID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("load plan features: %w", err)
+	}
+	result := &SubscriptionResult{Limits: map[string]int{}}
+	overlayPlanEntitlements(result, plan)
+	if subID != uuid.Nil {
+		addOnPlans, err := s.resolveProductPlans(ctx, subID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("load add-on plans: %w", err)
+		}
+		for _, p := range addOnPlans {
+			overlayPlanEntitlements(result, p)
+		}
+	}
+	grants, err := s.activeTenantFeatureGrantCodes(ctx, tenantID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("load feature grants: %w", err)
+	}
+	addFeatures(result, grants)
+	return result.Features, result.Limits, nil
+}
+
 // sharedServiceTag is the catalog tag of a code several services use (cmd/seed mergeSharedCodes).
 const sharedServiceTag = "platform"
 

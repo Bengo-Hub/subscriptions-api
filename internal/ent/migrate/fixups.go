@@ -79,6 +79,41 @@ func MovePurchaseRetriesToTable(ctx context.Context, db *sql.DB) error {
 	return tx.Commit()
 }
 
+// planAgreementMutable are the only plan_agreements columns that may change after the insert: the
+// state of sending the copy, and tenant_id when the tenant syncer moves a tenant to auth's id.
+const planAgreementMutable = `ARRAY['tenant_id', 'mail_attempts', 'mail_next_at', 'mailed_at', 'mail_error']`
+
+// KeepPlanAgreements makes the database refuse every change and deletion of an accepted plan
+// agreement: the row is the evidence of the contract. The ent schema cannot express a trigger.
+// Idempotent. Run it after Schema.Create, under the migration advisory lock.
+func KeepPlanAgreements(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("keep plan agreements: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, stmt := range []string{
+		`CREATE OR REPLACE FUNCTION plan_agreements_keep() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF TG_OP = 'DELETE' THEN
+				RAISE EXCEPTION 'an accepted plan agreement cannot be deleted';
+			END IF;
+			IF (to_jsonb(NEW) - ` + planAgreementMutable + `) IS DISTINCT FROM (to_jsonb(OLD) - ` + planAgreementMutable + `) THEN
+				RAISE EXCEPTION 'an accepted plan agreement cannot be changed';
+			END IF;
+			RETURN NEW;
+		END $$`,
+		`DROP TRIGGER IF EXISTS plan_agreements_keep ON plan_agreements`,
+		`CREATE TRIGGER plan_agreements_keep BEFORE UPDATE OR DELETE ON plan_agreements
+			FOR EACH ROW EXECUTE FUNCTION plan_agreements_keep()`,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("keep plan agreements: %w", err)
+		}
+	}
+	return tx.Commit()
+}
+
 // DropLegacyIndexes drops indexes that no longer exist in the ent schema. Run it after
 // Schema.Create, on the same connection that holds the migration advisory lock.
 func DropLegacyIndexes(ctx context.Context, db *sql.DB) error {

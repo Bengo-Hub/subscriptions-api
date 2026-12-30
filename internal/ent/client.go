@@ -27,6 +27,7 @@ import (
 	"github.com/bengobox/subscription-service/internal/ent/featuredefinition"
 	"github.com/bengobox/subscription-service/internal/ent/outboxevent"
 	"github.com/bengobox/subscription-service/internal/ent/overagecharge"
+	"github.com/bengobox/subscription-service/internal/ent/planagreement"
 	"github.com/bengobox/subscription-service/internal/ent/planfeature"
 	"github.com/bengobox/subscription-service/internal/ent/planpricinghistory"
 	"github.com/bengobox/subscription-service/internal/ent/product"
@@ -78,6 +79,8 @@ type Client struct {
 	OutboxEvent *OutboxEventClient
 	// OverageCharge is the client for interacting with the OverageCharge builders.
 	OverageCharge *OverageChargeClient
+	// PlanAgreement is the client for interacting with the PlanAgreement builders.
+	PlanAgreement *PlanAgreementClient
 	// PlanFeature is the client for interacting with the PlanFeature builders.
 	PlanFeature *PlanFeatureClient
 	// PlanPricingHistory is the client for interacting with the PlanPricingHistory builders.
@@ -144,6 +147,7 @@ func (c *Client) init() {
 	c.FeatureDefinition = NewFeatureDefinitionClient(c.config)
 	c.OutboxEvent = NewOutboxEventClient(c.config)
 	c.OverageCharge = NewOverageChargeClient(c.config)
+	c.PlanAgreement = NewPlanAgreementClient(c.config)
 	c.PlanFeature = NewPlanFeatureClient(c.config)
 	c.PlanPricingHistory = NewPlanPricingHistoryClient(c.config)
 	c.Product = NewProductClient(c.config)
@@ -269,6 +273,7 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		FeatureDefinition:             NewFeatureDefinitionClient(cfg),
 		OutboxEvent:                   NewOutboxEventClient(cfg),
 		OverageCharge:                 NewOverageChargeClient(cfg),
+		PlanAgreement:                 NewPlanAgreementClient(cfg),
 		PlanFeature:                   NewPlanFeatureClient(cfg),
 		PlanPricingHistory:            NewPlanPricingHistoryClient(cfg),
 		Product:                       NewProductClient(cfg),
@@ -321,6 +326,7 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		FeatureDefinition:             NewFeatureDefinitionClient(cfg),
 		OutboxEvent:                   NewOutboxEventClient(cfg),
 		OverageCharge:                 NewOverageChargeClient(cfg),
+		PlanAgreement:                 NewPlanAgreementClient(cfg),
 		PlanFeature:                   NewPlanFeatureClient(cfg),
 		PlanPricingHistory:            NewPlanPricingHistoryClient(cfg),
 		Product:                       NewProductClient(cfg),
@@ -374,13 +380,13 @@ func (c *Client) Use(hooks ...Hook) {
 	for _, n := range []interface{ Use(...Hook) }{
 		c.ApiTokenTransaction, c.ApiTokenWallet, c.Bundle, c.Coupon,
 		c.CreditPurchaseRetry, c.CustomAddon, c.EmailLicense, c.EmailPlan,
-		c.FeatureDefinition, c.OutboxEvent, c.OverageCharge, c.PlanFeature,
-		c.PlanPricingHistory, c.Product, c.ProductSubscription, c.RateLimitConfig,
-		c.RolePermission, c.ServiceChargePlan, c.ServiceConfig, c.SubscriptionCredit,
-		c.SubscriptionCreditTransaction, c.SubscriptionPlan, c.SubscriptionsPermission,
-		c.SubscriptionsRole, c.SubscriptionsUser, c.SupportAgreement,
-		c.SupportFeeCycle, c.Tenant, c.TenantEmailDomain, c.TenantFeatureGrant,
-		c.TenantSubscription, c.UsageEvent, c.UserRoleAssignment,
+		c.FeatureDefinition, c.OutboxEvent, c.OverageCharge, c.PlanAgreement,
+		c.PlanFeature, c.PlanPricingHistory, c.Product, c.ProductSubscription,
+		c.RateLimitConfig, c.RolePermission, c.ServiceChargePlan, c.ServiceConfig,
+		c.SubscriptionCredit, c.SubscriptionCreditTransaction, c.SubscriptionPlan,
+		c.SubscriptionsPermission, c.SubscriptionsRole, c.SubscriptionsUser,
+		c.SupportAgreement, c.SupportFeeCycle, c.Tenant, c.TenantEmailDomain,
+		c.TenantFeatureGrant, c.TenantSubscription, c.UsageEvent, c.UserRoleAssignment,
 	} {
 		n.Use(hooks...)
 	}
@@ -392,13 +398,13 @@ func (c *Client) Intercept(interceptors ...Interceptor) {
 	for _, n := range []interface{ Intercept(...Interceptor) }{
 		c.ApiTokenTransaction, c.ApiTokenWallet, c.Bundle, c.Coupon,
 		c.CreditPurchaseRetry, c.CustomAddon, c.EmailLicense, c.EmailPlan,
-		c.FeatureDefinition, c.OutboxEvent, c.OverageCharge, c.PlanFeature,
-		c.PlanPricingHistory, c.Product, c.ProductSubscription, c.RateLimitConfig,
-		c.RolePermission, c.ServiceChargePlan, c.ServiceConfig, c.SubscriptionCredit,
-		c.SubscriptionCreditTransaction, c.SubscriptionPlan, c.SubscriptionsPermission,
-		c.SubscriptionsRole, c.SubscriptionsUser, c.SupportAgreement,
-		c.SupportFeeCycle, c.Tenant, c.TenantEmailDomain, c.TenantFeatureGrant,
-		c.TenantSubscription, c.UsageEvent, c.UserRoleAssignment,
+		c.FeatureDefinition, c.OutboxEvent, c.OverageCharge, c.PlanAgreement,
+		c.PlanFeature, c.PlanPricingHistory, c.Product, c.ProductSubscription,
+		c.RateLimitConfig, c.RolePermission, c.ServiceChargePlan, c.ServiceConfig,
+		c.SubscriptionCredit, c.SubscriptionCreditTransaction, c.SubscriptionPlan,
+		c.SubscriptionsPermission, c.SubscriptionsRole, c.SubscriptionsUser,
+		c.SupportAgreement, c.SupportFeeCycle, c.Tenant, c.TenantEmailDomain,
+		c.TenantFeatureGrant, c.TenantSubscription, c.UsageEvent, c.UserRoleAssignment,
 	} {
 		n.Intercept(interceptors...)
 	}
@@ -429,6 +435,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.OutboxEvent.mutate(ctx, m)
 	case *OverageChargeMutation:
 		return c.OverageCharge.mutate(ctx, m)
+	case *PlanAgreementMutation:
+		return c.PlanAgreement.mutate(ctx, m)
 	case *PlanFeatureMutation:
 		return c.PlanFeature.mutate(ctx, m)
 	case *PlanPricingHistoryMutation:
@@ -2050,6 +2058,139 @@ func (c *OverageChargeClient) mutate(ctx context.Context, m *OverageChargeMutati
 		return (&OverageChargeDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown OverageCharge mutation op: %q", m.Op())
+	}
+}
+
+// PlanAgreementClient is a client for the PlanAgreement schema.
+type PlanAgreementClient struct {
+	config
+}
+
+// NewPlanAgreementClient returns a client for the PlanAgreement from the given config.
+func NewPlanAgreementClient(c config) *PlanAgreementClient {
+	return &PlanAgreementClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `planagreement.Hooks(f(g(h())))`.
+func (c *PlanAgreementClient) Use(hooks ...Hook) {
+	c.hooks.PlanAgreement = append(c.hooks.PlanAgreement, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `planagreement.Intercept(f(g(h())))`.
+func (c *PlanAgreementClient) Intercept(interceptors ...Interceptor) {
+	c.inters.PlanAgreement = append(c.inters.PlanAgreement, interceptors...)
+}
+
+// Create returns a builder for creating a PlanAgreement entity.
+func (c *PlanAgreementClient) Create() *PlanAgreementCreate {
+	mutation := newPlanAgreementMutation(c.config, OpCreate)
+	return &PlanAgreementCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of PlanAgreement entities.
+func (c *PlanAgreementClient) CreateBulk(builders ...*PlanAgreementCreate) *PlanAgreementCreateBulk {
+	return &PlanAgreementCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *PlanAgreementClient) MapCreateBulk(slice any, setFunc func(*PlanAgreementCreate, int)) *PlanAgreementCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &PlanAgreementCreateBulk{err: fmt.Errorf("calling to PlanAgreementClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*PlanAgreementCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &PlanAgreementCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for PlanAgreement.
+func (c *PlanAgreementClient) Update() *PlanAgreementUpdate {
+	mutation := newPlanAgreementMutation(c.config, OpUpdate)
+	return &PlanAgreementUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *PlanAgreementClient) UpdateOne(_m *PlanAgreement) *PlanAgreementUpdateOne {
+	mutation := newPlanAgreementMutation(c.config, OpUpdateOne, withPlanAgreement(_m))
+	return &PlanAgreementUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *PlanAgreementClient) UpdateOneID(id uuid.UUID) *PlanAgreementUpdateOne {
+	mutation := newPlanAgreementMutation(c.config, OpUpdateOne, withPlanAgreementID(id))
+	return &PlanAgreementUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for PlanAgreement.
+func (c *PlanAgreementClient) Delete() *PlanAgreementDelete {
+	mutation := newPlanAgreementMutation(c.config, OpDelete)
+	return &PlanAgreementDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *PlanAgreementClient) DeleteOne(_m *PlanAgreement) *PlanAgreementDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *PlanAgreementClient) DeleteOneID(id uuid.UUID) *PlanAgreementDeleteOne {
+	builder := c.Delete().Where(planagreement.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &PlanAgreementDeleteOne{builder}
+}
+
+// Query returns a query builder for PlanAgreement.
+func (c *PlanAgreementClient) Query() *PlanAgreementQuery {
+	return &PlanAgreementQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypePlanAgreement},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a PlanAgreement entity by its id.
+func (c *PlanAgreementClient) Get(ctx context.Context, id uuid.UUID) (*PlanAgreement, error) {
+	return c.Query().Where(planagreement.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *PlanAgreementClient) GetX(ctx context.Context, id uuid.UUID) *PlanAgreement {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *PlanAgreementClient) Hooks() []Hook {
+	return c.hooks.PlanAgreement
+}
+
+// Interceptors returns the client interceptors.
+func (c *PlanAgreementClient) Interceptors() []Interceptor {
+	return c.inters.PlanAgreement
+}
+
+func (c *PlanAgreementClient) mutate(ctx context.Context, m *PlanAgreementMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&PlanAgreementCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&PlanAgreementUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&PlanAgreementUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&PlanAgreementDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown PlanAgreement mutation op: %q", m.Op())
 	}
 }
 
@@ -5656,23 +5797,23 @@ type (
 	hooks struct {
 		ApiTokenTransaction, ApiTokenWallet, Bundle, Coupon, CreditPurchaseRetry,
 		CustomAddon, EmailLicense, EmailPlan, FeatureDefinition, OutboxEvent,
-		OverageCharge, PlanFeature, PlanPricingHistory, Product, ProductSubscription,
-		RateLimitConfig, RolePermission, ServiceChargePlan, ServiceConfig,
-		SubscriptionCredit, SubscriptionCreditTransaction, SubscriptionPlan,
-		SubscriptionsPermission, SubscriptionsRole, SubscriptionsUser,
-		SupportAgreement, SupportFeeCycle, Tenant, TenantEmailDomain,
-		TenantFeatureGrant, TenantSubscription, UsageEvent,
+		OverageCharge, PlanAgreement, PlanFeature, PlanPricingHistory, Product,
+		ProductSubscription, RateLimitConfig, RolePermission, ServiceChargePlan,
+		ServiceConfig, SubscriptionCredit, SubscriptionCreditTransaction,
+		SubscriptionPlan, SubscriptionsPermission, SubscriptionsRole,
+		SubscriptionsUser, SupportAgreement, SupportFeeCycle, Tenant,
+		TenantEmailDomain, TenantFeatureGrant, TenantSubscription, UsageEvent,
 		UserRoleAssignment []ent.Hook
 	}
 	inters struct {
 		ApiTokenTransaction, ApiTokenWallet, Bundle, Coupon, CreditPurchaseRetry,
 		CustomAddon, EmailLicense, EmailPlan, FeatureDefinition, OutboxEvent,
-		OverageCharge, PlanFeature, PlanPricingHistory, Product, ProductSubscription,
-		RateLimitConfig, RolePermission, ServiceChargePlan, ServiceConfig,
-		SubscriptionCredit, SubscriptionCreditTransaction, SubscriptionPlan,
-		SubscriptionsPermission, SubscriptionsRole, SubscriptionsUser,
-		SupportAgreement, SupportFeeCycle, Tenant, TenantEmailDomain,
-		TenantFeatureGrant, TenantSubscription, UsageEvent,
+		OverageCharge, PlanAgreement, PlanFeature, PlanPricingHistory, Product,
+		ProductSubscription, RateLimitConfig, RolePermission, ServiceChargePlan,
+		ServiceConfig, SubscriptionCredit, SubscriptionCreditTransaction,
+		SubscriptionPlan, SubscriptionsPermission, SubscriptionsRole,
+		SubscriptionsUser, SupportAgreement, SupportFeeCycle, Tenant,
+		TenantEmailDomain, TenantFeatureGrant, TenantSubscription, UsageEvent,
 		UserRoleAssignment []ent.Interceptor
 	}
 )

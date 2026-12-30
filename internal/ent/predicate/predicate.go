@@ -39,6 +39,9 @@ type OutboxEvent func(*sql.Selector)
 // OverageCharge is the predicate function for overagecharge builders.
 type OverageCharge func(*sql.Selector)
 
+// PlanAgreement is the predicate function for planagreement builders.
+type PlanAgreement func(*sql.Selector)
+
 // PlanFeature is the predicate function for planfeature builders.
 type PlanFeature func(*sql.Selector)
 

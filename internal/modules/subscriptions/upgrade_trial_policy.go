@@ -213,6 +213,35 @@ func (s *Service) putConfig(ctx context.Context, tenantID *uuid.UUID, key, value
 	return nil
 }
 
+// PlatformConfig reads a platform level setting; "" when it was never set.
+func PlatformConfig(ctx context.Context, client *ent.Client, key string) (string, error) {
+	row, err := client.ServiceConfig.Query().
+		Where(serviceconfig.ConfigKeyEQ(key), serviceconfig.TenantIDIsNil()).
+		Order(ent.Desc(serviceconfig.FieldUpdatedAt)).
+		First(ctx)
+	if ent.IsNotFound(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", key, err)
+	}
+	return row.ConfigValue, nil
+}
+
+// SetPlatformConfig stores a platform level setting; an empty value removes it, so the default
+// applies again.
+func (s *Service) SetPlatformConfig(ctx context.Context, key, value, typ, desc string) error {
+	if value != "" {
+		return s.putConfig(ctx, nil, key, value, typ, desc)
+	}
+	if _, err := s.client.ServiceConfig.Delete().
+		Where(serviceconfig.ConfigKeyEQ(key), serviceconfig.TenantIDIsNil()).
+		Exec(ctx); err != nil {
+		return fmt.Errorf("clear %s: %w", key, err)
+	}
+	return nil
+}
+
 func (s *Service) deleteConfig(ctx context.Context, tenantID uuid.UUID, key string) error {
 	if _, err := s.client.ServiceConfig.Delete().
 		Where(serviceconfig.ConfigKeyEQ(key), serviceconfig.TenantIDEQ(tenantID)).

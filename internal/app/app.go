@@ -32,6 +32,7 @@ import (
 	handlers "github.com/bengobox/subscription-service/internal/http/handlers"
 	router "github.com/bengobox/subscription-service/internal/http/router"
 	"github.com/bengobox/subscription-service/internal/jobs"
+	"github.com/bengobox/subscription-service/internal/modules/agreements"
 	"github.com/bengobox/subscription-service/internal/modules/billing"
 	"github.com/bengobox/subscription-service/internal/modules/consumers"
 	"github.com/bengobox/subscription-service/internal/modules/credits"
@@ -65,7 +66,8 @@ type App struct {
 	invoiceSvc           *billing.InvoiceService
 	overageSvc           *billing.OverageService
 	creditsSvc           *credits.Service
-	idemStore            *eventslib.IdempotencyStore // nil when its schema could not be ensured
+	agreementSvc         *agreements.Service
+	idemStore           *eventslib.IdempotencyStore // nil when its schema could not be ensured
 }
 
 // tenantExportHandler serves auth-api's SSO tenant backups (httpware/tenantexport). Nil without an
@@ -142,6 +144,9 @@ func New(ctx context.Context) (*App, error) {
 			return nil, fmt.Errorf("whatsapp category move: %w", err)
 		}
 		if err := migrate.MovePurchaseRetriesToTable(ctx, sqlDB); err != nil {
+			return nil, err
+		}
+		if err := migrate.KeepPlanAgreements(ctx, sqlDB); err != nil {
 			return nil, err
 		}
 		log.Info("versioned migrations completed - run 'go run cmd/seed/main.go' to seed initial data (idempotent)")
@@ -258,7 +263,10 @@ func New(ctx context.Context) (*App, error) {
 	// service holds for the tenant, by the shared schema-driven purger.
 	if natsConn != nil {
 		if js, err := natsConn.JetStream(); err == nil {
-			purger := &eventslib.TenantPurger{DB: sqlDB, Log: log.Named("tenant-purge"), Service: "subscriptions"}
+			purger := &eventslib.TenantPurger{DB: sqlDB, Log: log.Named("tenant-purge"), Service: "subscriptions",
+				// Accepted agreements are evidence of the contract and outlive the tenant; the
+				// database refuses to delete them (migrate.KeepPlanAgreements).
+				Skip: []string{"plan_agreements"}}
 			if err := purger.Subscribe(js); err != nil {
 				log.Warn("tenant purge consumer not started", zap.Error(err))
 			}
@@ -341,13 +349,19 @@ func New(ctx context.Context) (*App, error) {
 
 	// One credits engine for SMS, WhatsApp and AI credits: entitlement, bundles, tiers, overage.
 	credits.TrialStarterCredits = int64(cfg.App.TrialStarterCredits)
+	// Platform alerts and the copies of accepted agreements.
+	authAPIClient := serviceclient.New(serviceclient.DefaultConfig(cfg.Services.AuthAPI, "auth-api", log))
+	notificationsClient := serviceclient.New(serviceclient.DefaultConfig(cfg.Services.NotificationsAPI, "notifications-api", log))
 	creditsSvc := credits.New(log, ormClient, billing.NewTokenWalletService(log, ormClient, sqlDB), subscriptionSvc).
 		// VAT on credit purchases only when the platform charges it (treasury tax profile).
 		WithVAT(invoiceSvc.PlatformVATRate).
-		WithPurchaseAlert(credits.NewPurchaseAlert(
-			serviceclient.New(serviceclient.DefaultConfig(cfg.Services.AuthAPI, "auth-api", log)),
-			serviceclient.New(serviceclient.DefaultConfig(cfg.Services.NotificationsAPI, "notifications-api", log)),
-			cfg.Services.TreasuryAPIKey, log))
+		WithPurchaseAlert(credits.NewPurchaseAlert(authAPIClient, notificationsClient, cfg.Services.TreasuryAPIKey, log))
+
+	agreementSvc := agreements.New(ormClient, sqlDB, subscriptionSvc, agreements.Options{
+		Provider: cfg.Provider, PlatformTenantID: platformTenantID, UIBaseURL: cfg.Services.SubscriptionsUI,
+		Auth: authAPIClient, Notifications: notificationsClient, InternalKey: cfg.Services.TreasuryAPIKey,
+	}, log)
+	agreementHandler := handlers.NewAgreementHandler(log, agreementSvc, subscriptionSvc)
 	subscriptionSvc.SetAddonResolver(creditsSvc.AddonResolver())
 	// notifications-api's provider health moves the SMS credits switch (credits/channel_health.go).
 	if natsConn != nil {
@@ -409,7 +423,7 @@ func New(ctx context.Context) (*App, error) {
 	// Tenant backups are made from the SSO client area (auth-api collects this service's
 	// /api/v1/s2s/tenant-export); the platform pg_dumpall covers disaster recovery.
 
-	httpRouter := router.New(log, healthHandler, planHandler, subscriptionHandler, featureHandler, usageHandler, serviceChargeHandler, billingHandler, platformHandler, rbacHandler, webhookHandler, customAddonHandler, couponHandler, usageAdminHandler, couponAdminHandler, featureCatalogHandler, productActivationHandler, emailLicenseHandler, rateLimitHandler, tokenWalletHandler, creditsHandler, licenceHandler, cfg.Security.APIKey, authMiddleware, cfg.HTTP.AllowedOrigins, tenantSyncer,
+	httpRouter := router.New(log, healthHandler, planHandler, subscriptionHandler, featureHandler, usageHandler, serviceChargeHandler, billingHandler, platformHandler, rbacHandler, webhookHandler, customAddonHandler, couponHandler, usageAdminHandler, couponAdminHandler, featureCatalogHandler, productActivationHandler, emailLicenseHandler, rateLimitHandler, tokenWalletHandler, creditsHandler, licenceHandler, agreementHandler, cfg.Security.APIKey, authMiddleware, cfg.HTTP.AllowedOrigins, tenantSyncer,
 		tenantExportHandler(sqlDB, cfg.Security.APIKey))
 
 	httpServer := &http.Server{
@@ -463,6 +477,7 @@ func New(ctx context.Context) (*App, error) {
 		invoiceSvc:           invoiceSvc,
 		overageSvc:           overageSvc,
 		creditsSvc:           creditsSvc,
+		agreementSvc:         agreementSvc,
 		idemStore:            idemStore,
 	}, nil
 }
@@ -500,6 +515,12 @@ func (a *App) Run(ctx context.Context) error {
 	if a.subscriptionSvc != nil {
 		go jobs.StartPlanScheduleJob(ctx, a.log, a.subscriptionSvc)
 		a.log.Info("plan schedule job started")
+	}
+
+	// Start the agreement mail job (copies of accepted plan agreements that failed to send)
+	if a.agreementSvc != nil {
+		go jobs.StartAgreementMailJob(ctx, a.log, a.agreementSvc)
+		a.log.Info("agreement mail job started")
 	}
 
 	// Start grace reminder job (daily countdown emails while in the grace window)

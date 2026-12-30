@@ -30,7 +30,7 @@ func TestSignupTrialNeedsNoTerms(t *testing.T) {
 	if _, err := svc.CreateSubscription(ctx, in); !errors.Is(err, ErrTermsNotAccepted) {
 		t.Fatalf("a subscribe without the terms: %v", err)
 	}
-	in.SignupTrial = true
+	in.TermsLater = true
 	res, err := svc.CreateSubscription(ctx, in)
 	if err != nil {
 		t.Fatal(err)

@@ -38,6 +38,7 @@ func New(
 	tokenWalletHandler *handlers.TokenWalletHandler,
 	creditsHandler *handlers.CreditsHandler,
 	licenceHandler *handlers.LicenceHandler,
+	agreementHandler *handlers.AgreementHandler,
 	apiKey string,
 	authMiddleware *authclient.AuthMiddleware,
 	allowedOrigins []string,
@@ -233,6 +234,16 @@ func New(
 				// Remove an add-on at the end of the period (same access as the plan change above;
 				// adding one is POST / with the other service's plan_code).
 				r.Delete("/add-ons/{product_code}", subscriptionHandler.RemoveAddOn)
+				// Plan agreement: an admin of the business reads, downloads and accepts it. The
+				// platform owner can read the one of a selected business, never accept it.
+				if agreementHandler != nil {
+					r.Get("/agreement/state", agreementHandler.State)
+					r.Get("/agreement", agreementHandler.Get)
+					r.Get("/agreement/pdf", agreementHandler.PDF)
+					r.Post("/agreement/accept", agreementHandler.Accept)
+					r.Get("/agreements", agreementHandler.List)
+					r.Get("/agreements/{id}/pdf", agreementHandler.AcceptedPDF)
+				}
 			})
 
 			// Billing
@@ -375,6 +386,25 @@ func New(
 				r.Put("/{id}", planHandler.UpdatePlan)
 				r.Delete("/{id}", planHandler.DeletePlan)
 			})
+
+			// Platform owner: who accepted their plan agreement, the general terms every company
+			// reads and the company details printed on the agreements.
+			if agreementHandler != nil {
+				r.Route("/admin/agreements", func(r chi.Router) {
+					r.Use(requirePlatformOwner)
+					r.Get("/", agreementHandler.AdminList)
+					r.Get("/terms", agreementHandler.AdminGetTerms)
+					r.Put("/terms", agreementHandler.AdminPutTerms)
+					r.Delete("/terms", agreementHandler.AdminDeleteTerms)
+					r.Get("/provider", agreementHandler.AdminGetProvider)
+					r.Put("/provider", agreementHandler.AdminPutProvider)
+					r.Get("/{id}/pdf", agreementHandler.AdminAcceptedPDF)
+					r.Post("/{id}/send", agreementHandler.AdminSend)
+				})
+				r.With(requirePlatformOwner).Get("/admin/tenants/{tenant_id}/agreement", agreementHandler.Get)
+				r.With(requirePlatformOwner).Get("/admin/tenants/{tenant_id}/agreement/pdf", agreementHandler.PDF)
+				r.With(requirePlatformOwner).Get("/admin/tenants/{tenant_id}/agreements", agreementHandler.List)
+			}
 
 			// Admin: feature catalog CRUD (platform owner only)
 			if featureCatalogHandler != nil {

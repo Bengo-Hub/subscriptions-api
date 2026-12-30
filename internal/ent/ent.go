@@ -23,6 +23,7 @@ import (
 	"github.com/bengobox/subscription-service/internal/ent/featuredefinition"
 	"github.com/bengobox/subscription-service/internal/ent/outboxevent"
 	"github.com/bengobox/subscription-service/internal/ent/overagecharge"
+	"github.com/bengobox/subscription-service/internal/ent/planagreement"
 	"github.com/bengobox/subscription-service/internal/ent/planfeature"
 	"github.com/bengobox/subscription-service/internal/ent/planpricinghistory"
 	"github.com/bengobox/subscription-service/internal/ent/product"
@@ -116,6 +117,7 @@ func checkColumn(t, c string) error {
 			featuredefinition.Table:             featuredefinition.ValidColumn,
 			outboxevent.Table:                   outboxevent.ValidColumn,
 			overagecharge.Table:                 overagecharge.ValidColumn,
+			planagreement.Table:                 planagreement.ValidColumn,
 			planfeature.Table:                   planfeature.ValidColumn,
 			planpricinghistory.Table:            planpricinghistory.ValidColumn,
 			product.Table:                       product.ValidColumn,

@@ -1,12 +1,17 @@
 package subscriptions
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/bengobox/subscription-service/internal/ent"
+	"github.com/bengobox/subscription-service/internal/ent/emaillicense"
 )
 
 // Billing cycles of an email seat. The cycle is chosen at purchase and kept in the licence's
@@ -84,6 +89,49 @@ func emailPurchasePrice(p *ent.EmailPlan, cycle string) (float64, error) {
 		return 0, ErrEmailNoYearly
 	}
 	return emailPlanPrice(p, cycle), nil
+}
+
+// EmailSeatCharge is a group of mailboxes of one email plan that renew at the same price.
+type EmailSeatCharge struct {
+	PlanName string
+	Cycle    string // EmailBillingMonthly or EmailBillingYearly
+	Seats    int
+	Price    float64 // one seat for one cycle, KES
+}
+
+// EmailSeatCharges lists the mailboxes a subscription keeps renewing. Ended seats and seats whose
+// renewal is switched off are left out.
+func EmailSeatCharges(ctx context.Context, client *ent.Client, subID uuid.UUID) ([]EmailSeatCharge, error) {
+	lics, err := client.EmailLicense.Query().
+		Where(
+			emaillicense.TenantSubscriptionIDEQ(subID),
+			emaillicense.StatusNotIn(emaillicense.StatusEXPIRED, emaillicense.StatusDELETED),
+		).
+		WithEmailPlan().
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("query email seats: %w", err)
+	}
+	groups := map[EmailSeatCharge]int{}
+	for _, lic := range lics {
+		if on, ok := lic.Metadata[metaEmailAutoRenew].(bool); (ok && !on) || lic.Edges.EmailPlan == nil {
+			continue
+		}
+		cycle := emailBillingCycle(lic.Metadata)
+		groups[EmailSeatCharge{PlanName: lic.Edges.EmailPlan.Name, Cycle: cycle, Price: emailPlanPrice(lic.Edges.EmailPlan, cycle)}]++
+	}
+	out := make([]EmailSeatCharge, 0, len(groups))
+	for g, n := range groups {
+		g.Seats = n
+		out = append(out, g)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].PlanName != out[j].PlanName {
+			return out[i].PlanName < out[j].PlanName
+		}
+		return out[i].Cycle < out[j].Cycle
+	})
+	return out, nil
 }
 
 // emailRenewalPeriodLabel words the period of a renewal payment, which may mix both cycles.

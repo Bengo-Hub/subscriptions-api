@@ -34,6 +34,8 @@ type Tx struct {
 	OutboxEvent *OutboxEventClient
 	// OverageCharge is the client for interacting with the OverageCharge builders.
 	OverageCharge *OverageChargeClient
+	// PlanAgreement is the client for interacting with the PlanAgreement builders.
+	PlanAgreement *PlanAgreementClient
 	// PlanFeature is the client for interacting with the PlanFeature builders.
 	PlanFeature *PlanFeatureClient
 	// PlanPricingHistory is the client for interacting with the PlanPricingHistory builders.
@@ -220,6 +222,7 @@ func (tx *Tx) init() {
 	tx.FeatureDefinition = NewFeatureDefinitionClient(tx.config)
 	tx.OutboxEvent = NewOutboxEventClient(tx.config)
 	tx.OverageCharge = NewOverageChargeClient(tx.config)
+	tx.PlanAgreement = NewPlanAgreementClient(tx.config)
 	tx.PlanFeature = NewPlanFeatureClient(tx.config)
 	tx.PlanPricingHistory = NewPlanPricingHistoryClient(tx.config)
 	tx.Product = NewProductClient(tx.config)

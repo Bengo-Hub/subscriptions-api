@@ -16,30 +16,6 @@ permissions:
   contents: read
 
 jobs:
-  # Temporary: generates the Ent code of a new table and hands it back as an artifact.
-  generate:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      # go.sum has no entries for Ent's command line tool, which only this step needs.
-      - run: GOFLAGS=-mod=mod go generate ./internal/ent
-      - run: git checkout go.mod go.sum
-      - run: go get github.com/Bengo-Hub/reports@v0.4.0
-      - run: |
-          git status --short
-          git ls-files -m -o --exclude-standard > changed.txt
-          tar -czf generated.tgz -T changed.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: generated
-          path: generated.tgz
-          retention-days: 1
-
   go-test:
     runs-on: ubuntu-latest
     timeout-minutes: 30

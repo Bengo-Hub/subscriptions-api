@@ -141,6 +141,18 @@ func (f OverageChargeFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Valu
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.OverageChargeMutation", m)
 }
 
+// The PlanAgreementFunc type is an adapter to allow the use of ordinary
+// function as PlanAgreement mutator.
+type PlanAgreementFunc func(context.Context, *ent.PlanAgreementMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f PlanAgreementFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.PlanAgreementMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.PlanAgreementMutation", m)
+}
+
 // The PlanFeatureFunc type is an adapter to allow the use of ordinary
 // function as PlanFeature mutator.
 type PlanFeatureFunc func(context.Context, *ent.PlanFeatureMutation) (ent.Value, error)

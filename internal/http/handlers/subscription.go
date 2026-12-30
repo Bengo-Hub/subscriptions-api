@@ -161,18 +161,7 @@ func (h *SubscriptionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A service caller (auth-api at sign-up) starting a trial charges nothing: no terms needed.
-	if claims, ok := authclient.ClaimsFromContext(ctx); ok && trustedService(claims) && in.TrialDays > 0 {
-		in.SignupTrial = true
-	}
-	// Stamp the accepting user from the JWT when the client didn't supply one.
-	if in.TermsAcceptedBy == uuid.Nil {
-		if claims, ok := authclient.ClaimsFromContext(ctx); ok {
-			if uid, uerr := claims.UserID(); uerr == nil {
-				in.TermsAcceptedBy = uid
-			}
-		}
-	}
+	setTermsAcceptance(r, &in)
 
 	// A tenant that already has a subscription is asking for another plan: an add-on, a main plan
 	// change, or nothing new (see subscriptions.PurchaseAddOn).
@@ -207,13 +196,36 @@ func (h *SubscriptionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	h.respondWithJSON(w, http.StatusCreated, sub)
 }
 
-// GetTerms returns the current subscription Terms & Conditions (version + text) for the
-// subscribe flow to display. Public — no subscription required to read the terms.
+// setTermsAcceptance decides who accepts the general terms with a subscribe request. It is the
+// signed-in user, whatever the body says. A platform owner never accepts for a customer, and
+// auth-api's sign-up trial charges nothing: both go on without an acceptance.
+func setTermsAcceptance(r *http.Request, in *subscriptions.CreateInput) {
+	claims, ok := authclient.ClaimsFromContext(r.Context())
+	switch {
+	case httpware.IsPlatformOwner(r.Context()) || (ok && claims.IsPlatformOwner):
+		in.TermsLater, in.TermsAccepted, in.TermsVersion, in.TermsAcceptedBy = true, false, "", uuid.Nil
+	case ok && trustedService(claims):
+		in.TermsLater = in.TrialDays > 0
+	default:
+		in.TermsAcceptedBy = uuid.Nil
+		if ok {
+			if id, err := claims.UserID(); err == nil {
+				in.TermsAcceptedBy = id
+			}
+		}
+	}
+}
+
+// GetTerms returns the general terms in force (version and text). Public: anyone may read the terms
+// before subscribing.
 func (h *SubscriptionHandler) GetTerms(w http.ResponseWriter, r *http.Request) {
-	h.respondWithJSON(w, http.StatusOK, map[string]any{
-		"version": subscriptions.CurrentTermsVersion,
-		"content": subscriptions.SubscriptionTerms,
-	})
+	terms, err := h.service.TermsSettings(r.Context())
+	if err != nil {
+		h.log.Error("general terms not available", zap.Error(err))
+		h.respondWithError(w, http.StatusInternalServerError, "The terms cannot be shown now. Try again in a moment.")
+		return
+	}
+	h.respondWithJSON(w, http.StatusOK, terms.Terms)
 }
 
 // ChangePlan godoc

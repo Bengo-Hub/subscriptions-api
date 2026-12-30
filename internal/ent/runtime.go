@@ -16,6 +16,7 @@ import (
 	"github.com/bengobox/subscription-service/internal/ent/featuredefinition"
 	"github.com/bengobox/subscription-service/internal/ent/outboxevent"
 	"github.com/bengobox/subscription-service/internal/ent/overagecharge"
+	"github.com/bengobox/subscription-service/internal/ent/planagreement"
 	"github.com/bengobox/subscription-service/internal/ent/planfeature"
 	"github.com/bengobox/subscription-service/internal/ent/planpricinghistory"
 	"github.com/bengobox/subscription-service/internal/ent/product"
@@ -431,6 +432,104 @@ func init() {
 	overagechargeDescID := overagechargeFields[0].Descriptor()
 	// overagecharge.DefaultID holds the default value on creation for the id field.
 	overagecharge.DefaultID = overagechargeDescID.Default.(func() uuid.UUID)
+	planagreementFields := schema.PlanAgreement{}.Fields()
+	_ = planagreementFields
+	// planagreementDescTermsVersion is the schema descriptor for terms_version field.
+	planagreementDescTermsVersion := planagreementFields[4].Descriptor()
+	// planagreement.TermsVersionValidator is a validator for the "terms_version" field. It is called by the builders before save.
+	planagreement.TermsVersionValidator = planagreementDescTermsVersion.Validators[0].(func(string) error)
+	// planagreementDescPlanCode is the schema descriptor for plan_code field.
+	planagreementDescPlanCode := planagreementFields[6].Descriptor()
+	// planagreement.PlanCodeValidator is a validator for the "plan_code" field. It is called by the builders before save.
+	planagreement.PlanCodeValidator = planagreementDescPlanCode.Validators[0].(func(string) error)
+	// planagreementDescPlanName is the schema descriptor for plan_name field.
+	planagreementDescPlanName := planagreementFields[7].Descriptor()
+	// planagreement.PlanNameValidator is a validator for the "plan_name" field. It is called by the builders before save.
+	planagreement.PlanNameValidator = planagreementDescPlanName.Validators[0].(func(string) error)
+	// planagreementDescCurrency is the schema descriptor for currency field.
+	planagreementDescCurrency := planagreementFields[9].Descriptor()
+	// planagreement.DefaultCurrency holds the default value on creation for the currency field.
+	planagreement.DefaultCurrency = planagreementDescCurrency.Default.(string)
+	// planagreementDescBillingCycle is the schema descriptor for billing_cycle field.
+	planagreementDescBillingCycle := planagreementFields[10].Descriptor()
+	// planagreement.BillingCycleValidator is a validator for the "billing_cycle" field. It is called by the builders before save.
+	planagreement.BillingCycleValidator = planagreementDescBillingCycle.Validators[0].(func(string) error)
+	// planagreementDescDocument is the schema descriptor for document field.
+	planagreementDescDocument := planagreementFields[11].Descriptor()
+	// planagreement.DocumentValidator is a validator for the "document" field. It is called by the builders before save.
+	planagreement.DocumentValidator = planagreementDescDocument.Validators[0].(func(string) error)
+	// planagreementDescDocumentSha256 is the schema descriptor for document_sha256 field.
+	planagreementDescDocumentSha256 := planagreementFields[12].Descriptor()
+	// planagreement.DocumentSha256Validator is a validator for the "document_sha256" field. It is called by the builders before save.
+	planagreement.DocumentSha256Validator = func() func(string) error {
+		validators := planagreementDescDocumentSha256.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(document_sha256 string) error {
+			for _, fn := range fns {
+				if err := fn(document_sha256); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// planagreementDescPdfSha256 is the schema descriptor for pdf_sha256 field.
+	planagreementDescPdfSha256 := planagreementFields[14].Descriptor()
+	// planagreement.PdfSha256Validator is a validator for the "pdf_sha256" field. It is called by the builders before save.
+	planagreement.PdfSha256Validator = func() func(string) error {
+		validators := planagreementDescPdfSha256.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(pdf_sha256 string) error {
+			for _, fn := range fns {
+				if err := fn(pdf_sha256); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// planagreementDescSignerName is the schema descriptor for signer_name field.
+	planagreementDescSignerName := planagreementFields[16].Descriptor()
+	// planagreement.SignerNameValidator is a validator for the "signer_name" field. It is called by the builders before save.
+	planagreement.SignerNameValidator = planagreementDescSignerName.Validators[0].(func(string) error)
+	// planagreementDescSignerTitle is the schema descriptor for signer_title field.
+	planagreementDescSignerTitle := planagreementFields[17].Descriptor()
+	// planagreement.SignerTitleValidator is a validator for the "signer_title" field. It is called by the builders before save.
+	planagreement.SignerTitleValidator = planagreementDescSignerTitle.Validators[0].(func(string) error)
+	// planagreementDescSignerEmail is the schema descriptor for signer_email field.
+	planagreementDescSignerEmail := planagreementFields[18].Descriptor()
+	// planagreement.SignerEmailValidator is a validator for the "signer_email" field. It is called by the builders before save.
+	planagreement.SignerEmailValidator = planagreementDescSignerEmail.Validators[0].(func(string) error)
+	// planagreementDescStatement is the schema descriptor for statement field.
+	planagreementDescStatement := planagreementFields[19].Descriptor()
+	// planagreement.StatementValidator is a validator for the "statement" field. It is called by the builders before save.
+	planagreement.StatementValidator = planagreementDescStatement.Validators[0].(func(string) error)
+	// planagreementDescIPAddress is the schema descriptor for ip_address field.
+	planagreementDescIPAddress := planagreementFields[21].Descriptor()
+	// planagreement.DefaultIPAddress holds the default value on creation for the ip_address field.
+	planagreement.DefaultIPAddress = planagreementDescIPAddress.Default.(string)
+	// planagreementDescUserAgent is the schema descriptor for user_agent field.
+	planagreementDescUserAgent := planagreementFields[22].Descriptor()
+	// planagreement.DefaultUserAgent holds the default value on creation for the user_agent field.
+	planagreement.DefaultUserAgent = planagreementDescUserAgent.Default.(string)
+	// planagreementDescMailAttempts is the schema descriptor for mail_attempts field.
+	planagreementDescMailAttempts := planagreementFields[23].Descriptor()
+	// planagreement.DefaultMailAttempts holds the default value on creation for the mail_attempts field.
+	planagreement.DefaultMailAttempts = planagreementDescMailAttempts.Default.(int)
+	// planagreementDescMailError is the schema descriptor for mail_error field.
+	planagreementDescMailError := planagreementFields[26].Descriptor()
+	// planagreement.DefaultMailError holds the default value on creation for the mail_error field.
+	planagreement.DefaultMailError = planagreementDescMailError.Default.(string)
+	// planagreementDescID is the schema descriptor for id field.
+	planagreementDescID := planagreementFields[0].Descriptor()
+	// planagreement.DefaultID holds the default value on creation for the id field.
+	planagreement.DefaultID = planagreementDescID.Default.(func() uuid.UUID)
 	planfeatureFields := schema.PlanFeature{}.Fields()
 	_ = planfeatureFields
 	// planfeatureDescFeatureCode is the schema descriptor for feature_code field.

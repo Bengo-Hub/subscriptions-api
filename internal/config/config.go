@@ -23,6 +23,21 @@ type Config struct {
 	Services     ServicesConfig
 	EmailLicense EmailLicenseConfig
 	Licence      LicenceConfig
+	Provider     ProviderConfig
+}
+
+// ProviderConfig names the company that provides the service, as printed on every plan agreement.
+// All of it is public company data. The platform owner can change it in the dashboard
+// (agreements.ProviderConfigKey); what is left empty there falls back to these values.
+type ProviderConfig struct {
+	Name               string `json:"name,omitempty" envconfig:"PROVIDER_NAME" default:"Codevertex Africa Limited"`
+	RegistrationNumber string `json:"registration_number,omitempty" envconfig:"PROVIDER_REGISTRATION_NUMBER" default:"PVT-VQ1OEVB3"`
+	Address            string `json:"address,omitempty" envconfig:"PROVIDER_ADDRESS" default:"Pioneer House, Oginga Odinga Road, Kisumu, Kenya"`
+	Email              string `json:"email,omitempty" envconfig:"PROVIDER_EMAIL" default:"info@codevertexafrica.com"`
+	Phone              string `json:"phone,omitempty" envconfig:"PROVIDER_PHONE" default:"+254 742 201 368"`
+	Website            string `json:"website,omitempty" envconfig:"PROVIDER_WEBSITE" default:"https://codevertexafrica.com"`
+	LogoURL            string `json:"logo_url,omitempty" envconfig:"PROVIDER_LOGO_URL" default:"https://accounts.codevertexafrica.com/images/logo/codevertex.png"`
+	BrandColor         string `json:"brand_color,omitempty" envconfig:"PROVIDER_BRAND_COLOR" default:"#9100B0"`
 }
 
 // LicenceConfig drives the offline edition's licences. SigningKey is the base64 Ed25519 seed

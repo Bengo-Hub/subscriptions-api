@@ -87,10 +87,11 @@ type CreateInput struct {
 	TermsVersion    string    `json:"terms_version,omitempty"`
 	TermsAccepted   bool      `json:"terms_accepted,omitempty"`
 	TermsAcceptedBy uuid.UUID `json:"terms_accepted_by,omitempty"`
-	// SignupTrial is set by the handler, never from the body: auth-api's own sign-up trial, which
-	// charges nothing. It needs no terms acceptance; none is recorded, and the terms are asked
-	// before any paid plan (every new tenant was left with no plan from 2026-06-20 to 2026-11-25).
-	SignupTrial bool `json:"-"`
+	// TermsLater is set by the handler, never from the body, when nobody of the business is there to
+	// accept: auth-api's own sign-up trial, which charges nothing, and a platform owner who sets the
+	// plan. No acceptance is recorded; the dashboard asks an admin of the business for it. (Without
+	// it every new tenant was left with no plan from 2026-06-20 to 2026-11-25.)
+	TermsLater bool `json:"-"`
 }
 
 // ChangePlanInput defines the payload for upgrading or downgrading.
@@ -532,7 +533,7 @@ func (s *Service) CreateSubscription(ctx context.Context, in CreateInput) (*Subs
 
 	// Subscription T&C must be accepted by the tenant before a self-serve subscription is
 	// created. (Platform-owner admin assignment goes through a separate path and is exempt.)
-	if !in.SignupTrial && (!in.TermsAccepted || in.TermsVersion == "") {
+	if !in.TermsLater && (!in.TermsAccepted || in.TermsVersion == "") {
 		return nil, ErrTermsNotAccepted
 	}
 

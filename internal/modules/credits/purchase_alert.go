@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	serviceclient "github.com/Bengo-Hub/shared-service-client"
@@ -15,6 +14,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/bengobox/subscription-service/internal/platform/backoff"
+	"github.com/bengobox/subscription-service/internal/platform/notify"
 )
 
 // A paid purchase that reached the failed state needs a person, and the billing page tells the
@@ -39,21 +39,10 @@ func (s *Service) WithPurchaseAlert(a PurchaseAlert) *Service {
 // other would repeat the alert.
 func NewPurchaseAlert(auth, notifications *serviceclient.Client, internalKey string, log *zap.Logger) PurchaseAlert {
 	slack := &http.Client{Timeout: 8 * time.Second}
-	key := map[string]string{"X-API-Key": internalKey}
 	return func(ctx context.Context, is PurchaseIssue, tenantName string) error {
-		resp, err := auth.Get(ctx, "/api/v1/s2s/platform-alert-settings", key)
+		ch, err := notify.LoadAlertChannels(ctx, auth, internalKey)
 		if err != nil {
-			return fmt.Errorf("platform alert settings: %w", err)
-		}
-		if !resp.IsSuccess() {
-			return fmt.Errorf("platform alert settings: status %d", resp.StatusCode)
-		}
-		var ch struct {
-			Slack string `json:"slack_webhook_url"`
-			Email string `json:"alert_email_to"`
-		}
-		if err := resp.DecodeJSON(&ch); err != nil {
-			return fmt.Errorf("platform alert settings: %w", err)
+			return err
 		}
 		title := "A paid credit purchase was not granted"
 		text := fmt.Sprintf("%s (tenant %s) paid for credits, but the credits could not be added after %d attempts. "+
@@ -64,25 +53,20 @@ func NewPurchaseAlert(auth, notifications *serviceclient.Client, internalKey str
 
 		sent := false
 		var errs []error
-		if strings.HasPrefix(ch.Slack, "https://") {
-			if err := postSlack(ctx, slack, ch.Slack, ":warning: "+title+"\n"+text); err != nil {
+		if ch.SlackWebhook != "" {
+			if err := postSlack(ctx, slack, ch.SlackWebhook, ":warning: "+title+"\n"+text); err != nil {
 				errs = append(errs, err)
 			} else {
 				sent = true
 			}
 		}
-		if to := splitAddresses(ch.Email); len(to) > 0 {
-			resp, err := notifications.Post(ctx, "/api/v1/notifications/messages", map[string]any{
-				"channel": "email", "tenant": "codevertex", "template": "shared/generic_notification", "to": to,
-				"data":     map[string]any{"name": "team", "title": title, "message": text},
-				"metadata": map[string]any{"subject": title + ": " + tenantName},
-			}, map[string]string{"X-API-Key": internalKey, "Idempotency-Key": "credit-purchase-failed-" + is.IntentID.String()})
-			switch {
-			case err != nil:
+		if len(ch.Emails) > 0 {
+			if err := notify.SendEmail(ctx, notifications, internalKey, notify.Email{
+				To: ch.Emails, Subject: title + ": " + tenantName, Name: "team", Title: title, Message: text,
+				Key: "credit-purchase-failed-" + is.IntentID.String(),
+			}); err != nil {
 				errs = append(errs, fmt.Errorf("alert email: %w", err))
-			case !resp.IsSuccess():
-				errs = append(errs, fmt.Errorf("alert email: status %d", resp.StatusCode))
-			default:
+			} else {
 				sent = true
 			}
 		}
@@ -116,16 +100,6 @@ func postSlack(ctx context.Context, c *http.Client, hook, text string) error {
 		return fmt.Errorf("alert slack: status %d", resp.StatusCode)
 	}
 	return nil
-}
-
-func splitAddresses(list string) []string {
-	var out []string
-	for _, a := range strings.Split(list, ",") {
-		if a = strings.TrimSpace(a); a != "" {
-			out = append(out, a)
-		}
-	}
-	return out
 }
 
 // sendPurchaseAlerts sends the due alerts, at most Batch of them, each claimed on its own.
