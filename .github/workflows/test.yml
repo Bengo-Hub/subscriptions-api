@@ -46,3 +46,14 @@ jobs:
         run: go vet ./...
       - name: Test
         run: go test ./... -count=1 -timeout 25m
+      # The plan agreement of a made-up company, to look at the pages after a change of the layout.
+      - name: Example agreement
+        run: |
+          mkdir -p "$RUNNER_TEMP/agreement-example"
+          AGREEMENT_EXAMPLE_DIR="$RUNNER_TEMP/agreement-example" go test ./internal/modules/agreements -run TestExamplePDF -count=1 -v
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agreement-example
+          path: ${{ runner.temp }}/agreement-example/*.pdf
+          retention-days: 7
+          if-no-files-found: error
