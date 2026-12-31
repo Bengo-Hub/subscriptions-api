@@ -431,7 +431,10 @@ req.Header.Set("X-API-Key", os.Getenv("INTERNAL_SERVICE_KEY"))
 |--------|------|------|--------|
 | GET | `/api/v1/subscription` | JWT | Tenant (self) |
 | POST | `/api/v1/subscription` | JWT | Tenant (self) |
+| GET | `/api/v1/subscription/plan-quotes` | JWT | Tenant (self): plans page, upgrade and downgrade pages of subscriptions-ui |
+| DELETE | `/api/v1/subscription/add-ons/{product_code}` | JWT | Tenant (self) |
 | PUT | `/api/v1/subscription/plan` | JWT | Tenant (self) |
+| GET, POST, DELETE | `/api/v1/admin/tenants/{tenant_id}/plan-quotes`, `/plans`, `/add-ons/{product_code}` | PO JWT | subscriptions-ui, company page of the platform owner |
 | POST | `/api/v1/subscription/initiate` | JWT | Tenant (self) |
 | GET | `/api/v1/subscription/settings` | JWT | Tenant (self) |
 | PUT | `/api/v1/subscription/settings` | JWT | Tenant (self) |

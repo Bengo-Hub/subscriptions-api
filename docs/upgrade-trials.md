@@ -21,7 +21,10 @@ at the end of an upgrade trial: the tenant goes back to the plan it pays for unt
 | Tenant moves to a cheaper plan while paid time remains | Scheduled for the next renewal date (owner 2026-11-14), also when the cheaper plan is free (`POST /subscription/initiate` answers `scheduled`). Features, product rows and included credits change when it takes effect. |
 | Tenant pays early at checkout for another plan | The plan is scheduled for the start of the paid period (the old period end), not switched on payment. |
 | Tenant has no paid time left (expired, past due, no plan) | Checkout as before: pay, and the plan applies at once. |
-| Tenant moves to a plan costing the same, or any move during a trial, on a free plan or with no paid time left | Applies at once (`PUT /subscription/plan`). |
+| Tenant moves to a plan costing the same, or any move during a trial, or from a free plan to a plan of the same service | Applies at once (`PUT /subscription/plan`). |
+| Tenant moves from a free plan to a paid plan of another service | Applies at once, and the rest of the period is billed in full, as for an add-on. |
+| Tenant takes a dearer plan of another service | The new plan becomes the main plan at once. The old one stays as an add-on for what the new plan does not have, and one invoice bills both (`subscription-workflows.md` section 22). |
+| Tenant asks for a dearer plan after the period ended unpaid | Refused: the open invoice is paid first. |
 | Any plan move that takes effect | Product rows follow the plan (`SyncPlanProducts`): the old plan's products the new plan lacks are switched off and marked, admin overlay plans and add-ons are kept, a move back switches them on again. |
 | Platform owner changes a plan, or presses "Apply now" | Applies at once. |
 | An admin moves `current_period_end` | A change due on the old renewal date moves to the new one. |
@@ -61,7 +64,7 @@ No schema change: everything lives in `tenant_subscriptions.metadata`.
 | `scheduled_plan_change` | Waiting change: `plan_id`, `plan_code`, `plan_name`, `from_plan_id`, `from_plan_code`, `from_plan_name`, `effective_at`, `source` (tenant, platform, upgrade_trial, checkout), `requested_at`, `requested_by` |
 | `upgrade_trials_used` | Plan codes the tenant has tried |
 | `upgrade_trial_history` | Last 10 trials: plan, base plan, start, end, outcome (completed, ended_by_tenant, ended_by_platform, paid, plan_changed, cancelled) |
-| `last_invoice_plan_id` | The plan the last renewal invoice billed |
+| `last_invoice_plan_id`, `last_invoice_plan_price` | The plan the last renewal invoice billed and its monthly price on that invoice |
 | `plan_change_invoice_*` | The plan-change invoice of the current cycle (see Billing) |
 | `plan_change_payment_refs` | Invoice, intent and pay-reference ids of plan-change invoices (last 24) |
 | `trial_lapsed_at` | Set when a signup trial expires unpaid |

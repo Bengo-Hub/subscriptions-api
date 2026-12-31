@@ -743,6 +743,10 @@ Request from tenant with slug = "codevertex"
 | `/usage` | `useUsage()` | `lib/api/usage.ts: getUsage()` | `GET /usage` |
 | `/platform/subscriptions` | `useAdminSubscriptions()` | `getAdminSubscriptions()` | `GET /admin/subscriptions` |
 | `/platform/tenants` | `useAdminTenants()` | `getAdminTenants()` | `GET /admin/tenants` |
+| `/plans`, `/upgrade`, `/downgrade` | `usePlanQuotes()` | `lib/api/plan-quotes.ts: getPlanQuotes()` | `GET /subscription/plan-quotes` |
+| `/platform/tenants/[id]` | `useTenantPlanQuotes()` | `getTenantPlanQuotes(id)` | `GET /admin/tenants/{id}/plan-quotes` |
+| `/platform/tenants/[id]` | `useTakePlanForTenant()` | `takePlanForTenant(id, plan, billNow)` | `POST /admin/tenants/{id}/plans` |
+| `/platform/tenants/[id]` | `useRemoveTenantAddOn()` | `removeTenantAddOn(id, product)` | `DELETE /admin/tenants/{id}/add-ons/{product_code}` |
 | `/platform/tenants/[id]` | `useAdminTenantAddons()` | `getAdminTenantAddons(id)` | `GET /admin/tenants/{id}/custom-addons` |
 | `/platform/tenants/[id]` | `useAdminTenantUsage()` | `getAdminTenantUsage(id)` | `GET /admin/usage/tenants/{id}` |
 | `/platform/coupons` | `useCoupons()` | `listCoupons()` | `GET /admin/coupons` |
@@ -835,6 +839,7 @@ The `metadata` JSON column on `tenant_subscriptions` stores dynamic subscription
 | `scheduled_plan_change` | object | Plan switch waiting for `effective_at` (the next renewal date) |
 | `upgrade_trials_used` / `upgrade_trial_history` | []string / []object | Plans already tried; last 10 trials with outcome |
 | `last_invoice_plan_id` | string | Plan the last renewal invoice billed |
+| `last_invoice_plan_price` | number | Monthly price that invoice billed for the plan. A later plan change bills the difference from it, although the agreed price is cleared by the change |
 | `plan_change_invoice_*` / `plan_change_payment_refs` | string / []string | Plan-change (price difference) invoice of the cycle and the ids that pay it |
 | `trial_lapsed_at` | RFC3339 | A signup trial expired unpaid |
 
@@ -1001,28 +1006,39 @@ missing field can no longer leave a broken sentence.
 
 ## 22. Adding another service's plan: add-ons (2026-11-27)
 
-On 27 November 2026 Hadia (TREASURY_GROWTH) chose the free MarketFlow plan. `POST /subscription`
-answered 500 "tenant already has a subscription" and saved nothing, so its token never carried
-`marketflow` and marketflow-api refused every call. I replaced that dead end with one rule set for
-a tenant that already has a subscription and asks for another plan. These rules come from Stripe
-and Chargebee practice: add-ons share the main plan's period, are prorated when taken mid-period,
-and the tenant gets one bill date.
+A company that already has a subscription can take any other public plan, for example an ERP plan
+next to its PowerSuite plan. One rule set decides whether that plan becomes the main plan or goes on
+top as an add-on. The rules come from Stripe and Chargebee practice: add-ons share the main plan's
+period, are prorated when taken mid-period, and the tenant gets one bill date.
 
 ### What a request becomes
 
 `POST /subscription` with a `plan_code` (and `terms_version` / `terms_accepted`, which I record on
-the add-on) is handled by `PurchaseAddOn` when the tenant has a subscription:
+the add-on) is handled by `PurchaseAddOn` when the tenant has a subscription. `planStack.decide`
+(`plan_move.go`) makes the decision. The price quote uses the same function, so the page and the
+bill cannot differ. In this order:
 
 1. The plan it is already on, or a one-time licence on either side: 409.
-2. A plan of the main plan's own service: the plan change flow (`ChangePlan`): a dearer plan now
+2. A plan sold at an agreed price (`custom_quote` in the plan metadata): 409 with reason
+   `contact_sales`. Its list price is 0, so without this rule it would be free. A platform owner sets
+   it up by assigning the plan with the agreed price.
+3. A subscription that is not ACTIVE or TRIAL: 409 `subscription_inactive`. It is renewed first.
+4. A plan of the main plan's own service: the plan change flow (`ChangePlan`): a dearer plan now
    with the prorated difference, a cheaper one at the renewal date, trial rules as they are.
-3. A plan that holds every feature of the main plan and every limit at least as high (a superset):
+5. A plan that holds every feature of the main plan and every limit at least as high (a superset):
    also `ChangePlan`, so it becomes the main plan. Add-ons that the new main plan now covers in full
    end at once, and the unused days of a paid period come back as wallet credit, taken off the next
    invoice.
-4. A plan whose every feature and limit the tenant already has (main plan plus add-ons): 409 with
+6. An add-on it already has: 409 `already_added`, or, when that add-on was due to end, it stays.
+7. A plan whose every feature and limit the tenant already has (main plan plus add-ons): 409 with
    `outcome: "covered"`.
-5. Anything else becomes an add-on on that service's product row (`override_plan_id` = the plan).
+8. A plan dearer than the main plan (the anchor rule, below): it becomes the main plan, and the old
+   main plan stays as an add-on that pays only for what the new plan does not have. Both changes are
+   saved together. When nothing of the old plan is left over, it simply ends.
+9. Anything else becomes an add-on on that service's product row (`override_plan_id` = the plan).
+
+The features of all plans are added together and each limit is the highest of them. Checkout
+(`/subscription/initiate`) and `PUT /subscription/plan` refuse with the same 409 and reason.
 
 ### What an add-on costs
 
@@ -1035,15 +1051,49 @@ is new and is paid for. Then:
 ```
 weight(item)      = plan metadata feature_weights[item], or 1
 charged_share     = weight of uncovered items / weight of all items
-charged a month   = round(base_price x charged_share, 2)
+charged a month   = base_price x charged_share, to the whole shilling
 full price        = charged_share 1, only when nothing overlaps
 ```
 
-`subscriptions.addon_overlap_pricing` (platform service config) switches between `unique_share`
-(the default) and `full_price`; `subscriptions.addon_min_charged_share` sets a floor on a share
-above 0. Add-ons are priced in the order they were bought, so an overlap between two add-ons is
-paid once. The share is worked out again at every renewal against the plan that renewal bills, so
-a main plan change reprices every add-on.
+**Anchor rule (owner, 9 December 2026).** A stack of plans never costs less than its dearest plan.
+The dearest plan is the main plan and is billed in full. Add-ons are priced dearest first, each
+against the main plan and the dearer add-ons, so the order they were bought in never changes the
+bill. An overlap between two add-ons is paid once.
+
+Example with invented prices: a company pays 8,000 for a shop plan and takes an ERP plan of 20,000.
+The ERP plan becomes the main plan at 20,000. If it has 2 of the 5 items of the shop plan, the shop
+plan stays for the other 3 at 8,000 x 3/5 = 4,800, together 24,800 a month. If the ERP plan has all
+5, the bill is 20,000 and the shop plan ends.
+
+The platform can change the rules in its service configs, without a release:
+
+| Key | Values | Default |
+|---|---|---|
+| `subscriptions.addon_overlap_pricing` | `unique_share`, or `full_price` (any new item bills the full price) | `unique_share` |
+| `subscriptions.addon_min_charged_share` | the lowest share above 0 that is billed, 0 to 1 | none |
+| `subscriptions.addon_anchor_rule` | `off` prices add-ons in the order they were bought, and a dearer plan of another service goes on top as an add-on | on |
+
+The share is worked out again at every renewal against the plan that renewal bills, so a main plan
+change reprices every add-on.
+
+### The price before the purchase
+
+`GET /subscription/plan-quotes` (`QuotePlans`, `plan_quotes.go`) prices every public recurring plan
+for the company as it stands today. For each plan it says what taking it would do (`action`), what
+the monthly bill becomes with one line per plan, what is due now, when it starts, how many of its
+items the company already has and what is new.
+
+| `action` | Meaning |
+|---|---|
+| `current`, `added`, `covered` | The company has it already |
+| `upgrade` | Becomes the main plan now. `reason` is `same_service`, `superset` or `anchor` |
+| `downgrade` | A cheaper main plan. `starts_at` is the renewal date; without it (on a trial) it starts at once |
+| `add_on` | Goes on top. `reason` `resume` keeps an add-on that was due to end |
+| `contact_sales` | Sold at an agreed price |
+| `unavailable` | Cannot be taken now; `reason` and `message` say why |
+
+A test buys each kind of plan and compares the amount billed and the renewal with the quote
+(`TestQuoteIsWhatIsBilled`).
 
 ### When it starts and how it is billed
 
@@ -1055,6 +1105,12 @@ a main plan change reprices every add-on.
   The invoice line reads "<plan> add-on, prorated to <date>" with that breakdown. If the renewal
   invoice for the period is already out, the same invoice adds the coming period. Paying it never
   renews the subscription. The response carries the payment to collect.
+- A move to a dearer main plan bills the price difference for the rest of the period. When the old
+  main plan stays as an add-on, its lines are on the same invoice, so there is one payment. The
+  difference counts from the price the last renewal invoice billed, so an agreed price is respected
+  (`last_invoice_plan_price` in the subscription metadata).
+- From a free main plan to a paid plan of another service the rest of the period is billed in full,
+  as for an add-on.
 - A KES 0 add-on, or one whose new items are free, is on at once with no invoice.
 - Moving an add-on to a dearer tier bills the prorated rise now; a cheaper tier starts at renewal.
 - The renewal invoice has one line per paid add-on at its share for every month of the main cycle
@@ -1062,7 +1118,9 @@ a main plan change reprices every add-on.
   any cycle; one-time plans cannot be add-ons. A free main plan with a paid add-on is invoiced like a
   paid plan.
 - Rows a platform admin assigns (`POST /admin/tenants/{id}/products`) are complimentary as before:
-  they count as already owned and are not billed.
+  they count as already owned and are not billed. To sell a plan to a company, the platform owner
+  uses `POST /admin/tenants/{id}/plans`, which follows the rules above. With `bill_now: false` the
+  days to the renewal are free; the next period is billed as usual.
 
 ### Lifecycle
 
@@ -1071,12 +1129,22 @@ treasury webhook, an admin edit) they are suspended with `deactivated_at`; when 
 reactivated they come back, and trial add-ons convert when the main trial converts. A tenant admin
 removes one with `DELETE /subscription/add-ons/{product_code}`: it keeps working to the renewal, the
 renewal invoice leaves it out, and paying that renewal switches it off. Asking for the same plan
-again before then keeps it. Every change emits `tenant.subscription.updated` so tokens refresh.
+again before then keeps it. When the main plan itself includes that app, the app stays on at the level
+of the main plan. Every change emits `tenant.subscription.updated` so tokens refresh.
 
 State lives in the product row's `metadata`: `addon`, `addon_source`, `addon_added_at`,
 `cancel_at_period_end`, `addon_scheduled_plan_id`, `addon_followed_main`, `addon_retired`.
 
 ### API
+
+| Method | Path | Who | What |
+|---|---|---|---|
+| GET | `/subscription/plan-quotes` | company | Every public plan priced for the company |
+| POST | `/subscription` | company | Take a plan. The answer has `outcome` (`add_on` or `main_plan`) and the payment to make |
+| DELETE | `/subscription/add-ons/{product_code}` | company | End an add-on at the renewal |
+| GET | `/admin/tenants/{tenant_id}/plan-quotes` | platform owner | The same quotes for one company |
+| POST | `/admin/tenants/{tenant_id}/plans` | platform owner | Take a plan for a company: `{"plan_code": "...", "bill_now": true}` |
+| DELETE | `/admin/tenants/{tenant_id}/add-ons/{product_code}` | platform owner | End an add-on of a company at its renewal |
 
 `GET /subscription` and `GET /tenants/{id}/subscription` gain `add_ons`:
 

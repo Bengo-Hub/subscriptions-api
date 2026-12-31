@@ -57,6 +57,15 @@ ERP Starter and Growth include Gold (10 branches); Professional and Enterprise i
 Enterprise (unlimited); every ERP tier bills KES 250 a month per employee above its limit.
 `TestEnterpriseTierAndGoldCaps` checks these rules.
 
+**ERP plans hold the whole PowerSuite plan (2026-12-30).** Until then the ERP plans were built from a
+generic list, so about 45 features and some limits of the included PowerSuite plan were missing. They
+now read the PowerSuite plans of every business type (`erpSuiteFeatures`, `erpSuiteLimits` in
+`cmd/seed/plans_erp.go`): Starter and Growth include Gold, Professional and Enterprise include
+PowerSuite Enterprise, and each limit is the higher of the two. A company that moves from that
+PowerSuite plan to the ERP plan loses nothing and pays for one plan.
+`TestERPPlansCoverTheirPowerSuiteTier` checks it. PowerSuite tiers below Enterprise sell no HR or
+payroll, so they carry no `max_employees` or `max_departments`.
+
 - Annual support is 20% of the buy-outright price on every tier.
 - Buy-outright rows include onboarding and training (`setup_fee` 0).
 - Paying 12 months upfront gets 2 months free (`discount_rules`
@@ -284,8 +293,9 @@ ERP standalone plans (`ERP_{STARTER,GROWTH,PROFESSIONAL,ENTERPRISE}` + `_ONE_TIM
 with attendance from T1, appraisals/recruitment/training from T2, and Projects from T2 via
 `psProjectsBlock`), all TruLoad plans, and the remaining standalone service lines (ISP/LIBRARY,
 service-charge plans) — these ARE genuinely sold to tenants who want one module without the full
-PowerSuite bundle. ERP-suite `_ONE_TIME` licenses still union `powerSuiteFeatures(tier)` (generic
-builders kept in `plans_powersuite_builders.go`).
+PowerSuite bundle. ERP plans and their `_ONE_TIME` licences include the PowerSuite tier described
+under "ERP plans hold the whole PowerSuite plan" above, on top of the generic builders in
+`plans_powersuite_builders.go`.
 
 **ORDERING_/INVENTORY_/TREASURY_ removed 2026-09-11** (see "Superseded rows" above) — unlike the
 lines still kept, no real tenant runs ordering, inventory, or treasury as a true standalone
@@ -425,9 +435,9 @@ Autopilot rows of the proposed AI Studio tables below.
 | Professional (tier 2) | MarketFlow Growth | `psCRMBlock(2)` with presenter and cinematic videos, no premium videos, no custom domain | yes | | 3 |
 | Gold (tier 3) | MarketFlow Business | `psCRMBlock(3)` with white label, premium videos and unlimited CRM limits | yes | yes | -1 (unlimited) |
 
-  The limit is added in `useCaseSuiteLimits`, not `powerSuiteLimits`, so ERP plans (which reuse
-  `powerSuiteLimits` but carry no CRM block) get no Autopilot limit. PowerSuite plans still include no AI credits:
-  Autopilot runs on credits the business buys.
+  The limit is added in `useCaseSuiteLimits`. ERP plans include Gold or Enterprise of every business type since
+  2026-12-30, so they carry the CRM block and the Autopilot of Gold too. PowerSuite plans still include no AI
+  credits: Autopilot runs on credits the business buys.
 
 ## MarketFlow AI Studio plans (proposed, not seeded, 2026-10-22)
 

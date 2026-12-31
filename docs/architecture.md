@@ -256,8 +256,10 @@ All routes under `/api/v1` (plus health at root `/healthz` and `/readyz`):
 | GET | `/api/v1/service-charges/plans/{code}` | **No** | Get service charge plan by code |
 | **Tenant Subscription (JWT or API key required)** | | | |
 | GET | `/api/v1/subscription` | Yes | Get current tenant's subscription |
-| POST | `/api/v1/subscription` | Yes | Create subscription for current tenant |
-| PUT | `/api/v1/subscription/plan` | Yes | Change plan |
+| POST | `/api/v1/subscription` | Yes | Create subscription for current tenant, or take another plan on a running one (see [subscription-workflows.md](subscription-workflows.md) section 22) |
+| GET | `/api/v1/subscription/plan-quotes` | Yes | Every public plan priced for the company: what taking it does, the monthly bill after it, what is due now |
+| DELETE | `/api/v1/subscription/add-ons/{product_code}` | Yes | End an add-on at the renewal |
+| PUT | `/api/v1/subscription/plan` | Yes | Change plan. A dearer plan starts now, a cheaper one at the renewal |
 | POST | `/api/v1/subscription/initiate` | Yes | Initiate payment for subscription |
 | GET | `/api/v1/subscription/settings` | Yes | Get subscription settings |
 | PUT | `/api/v1/subscription/settings` | Yes | Update subscription settings |
@@ -296,6 +298,9 @@ All routes under `/api/v1` (plus health at root `/healthz` and `/readyz`):
 | DELETE | `/api/v1/admin/service-charges/{id}` | Yes (PO) | Delete service charge plan |
 | GET | `/api/v1/admin/tenants` | Yes (PO) | List all tenants |
 | POST | `/api/v1/admin/tenants/{tenant_id}/subscription` | Yes (PO) | Assign plan to tenant |
+| GET | `/api/v1/admin/tenants/{tenant_id}/plan-quotes` | Yes (PO) | The plan quotes of one company |
+| POST | `/api/v1/admin/tenants/{tenant_id}/plans` | Yes (PO) | Take a plan for a company with the rules and prices its own admin gets. `bill_now: false` leaves the days to the renewal free |
+| DELETE | `/api/v1/admin/tenants/{tenant_id}/add-ons/{product_code}` | Yes (PO) | End an add-on of a company at its renewal |
 | GET | `/api/v1/admin/subscriptions` | Yes (PO) | List all subscriptions |
 | PUT | `/api/v1/admin/subscriptions/{id}/status` | Yes (PO) | Update subscription status |
 | GET | `/api/v1/platform/stats` | Yes (PO) | Platform-wide subscription stats |
