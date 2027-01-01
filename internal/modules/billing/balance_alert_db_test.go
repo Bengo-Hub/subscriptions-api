@@ -101,11 +101,74 @@ func TestBalanceAlertPrepaidServiceUsesWalletThreshold(t *testing.T) {
 	}
 }
 
+// A balance that starts below the mark never crosses it, and its owner must still hear of it once
+// (owner, 1 January 2027: Aquinater Lunyolo had 2 credits of a kind and got no word).
+func TestBalanceAlertStartsBelowTheMark(t *testing.T) {
+	f := newLedgerFixture(t)
+	f.credit(t, ServiceETIMS, 20)
+	for range 2 {
+		if res, err := f.svc.DeductTokens(context.Background(), DeductInput{TenantID: f.tenantID, ServiceTag: ServiceETIMS, Tokens: 1}); err != nil || !res.Allowed {
+			t.Fatal(err)
+		}
+	}
+	if a := f.alerts(t); len(a) != 1 || a[0]["level"] != "low" || a[0]["remaining"] != 19.0 {
+		t.Fatalf("one low alert at the first spend: %v", a)
+	}
+}
+
+// WhatsApp kinds fill each other, so one kind is low only when all of them together are. The reset
+// row of a retired plan's empty allowance must not replace the mark of 50.
+func TestBalanceAlertWhatsAppCountsEveryKind(t *testing.T) {
+	f := newLedgerFixture(t)
+	ctx := context.Background()
+	send := func(kind string, units int64) {
+		t.Helper()
+		if res, err := f.svc.Consume(ctx, ConsumeRequest{TenantID: f.tenantID, Service: waSpec(kind), Units: units, AutoConvert: true}); err != nil || !res.Allowed {
+			t.Fatalf("%s %d: %+v %v", kind, units, res, err)
+		}
+	}
+	// KES 100 as it was spread: 50 replies, 20 codes, 7 promotions of KES 4 and 2 updates.
+	f.credit(t, waS, 50)
+	f.credit(t, waA, 20)
+	f.credit(t, waM, 7)
+	f.credit(t, waU, 2)
+	if _, err := f.svc.SetQuota(ctx, f.tenantID, whatsAppQuotaTag, 0, "w:test", "WhatsApp monthly allowance"); err != nil {
+		t.Fatal(err)
+	}
+
+	send(waU, 2) // updates are used up, but 98 more can be sent from the other kinds
+	if a := f.alerts(t); len(a) != 0 {
+		t.Fatalf("98 left in all: %v", a)
+	}
+	send(waU, 48) // 50 left
+	a := f.alerts(t)
+	if len(a) != 1 || a[0]["level"] != "low" || a[0]["resource"] != "whatsapp" || a[0]["unit"] != "KES" || a[0]["remaining"] != 50.0 || a[0]["threshold"] != 50.0 {
+		t.Fatalf("low at KES 50 in all: %v", a)
+	}
+	// One balance, one warning, whichever kind is sent next.
+	send(waM, 1) // KES 4
+	send(waS, 1)
+	send(waA, 1)
+	if a = f.alerts(t); len(a) != 1 {
+		t.Fatalf("one warning for all kinds: %v", a)
+	}
+	send(waU, 44)
+	if a = f.alerts(t); len(a) != 2 || a[1]["level"] != "empty" {
+		t.Fatalf("empty only when every kind is: %v", a)
+	}
+	// Credits of any kind re-arm the warning.
+	f.credit(t, waS, 100)
+	send(waU, 60)
+	if a = f.alerts(t); len(a) != 3 || a[2]["level"] != "low" || a[2]["remaining"] != 40.0 {
+		t.Fatalf("after buying again: %v", a)
+	}
+}
+
 // SMS runs into overage past its bundle: reaching zero is the empty alert.
 func TestBalanceAlertOverageServiceEmpties(t *testing.T) {
 	f := newLedgerFixture(t)
 	ctx := context.Background()
-	f.credit(t, ServiceSMS, 10) // already below the 50 mark: only empty can cross
+	f.credit(t, ServiceSMS, 10)
 	res, err := f.svc.Consume(ctx, ConsumeRequest{TenantID: f.tenantID, Service: sms(), Units: 12, AllowOverage: true, SubscriptionID: f.subID})
 	if err != nil || !res.Allowed || res.Overage != 2 {
 		t.Fatalf("overage spend: %+v %v", res, err)

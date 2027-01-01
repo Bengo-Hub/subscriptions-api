@@ -18,21 +18,24 @@ import (
 
 // Low-balance alerts for every metered service in credit_services.go.
 //
-// A spend through Consume that takes a tenant's remaining units across the low mark or to zero
-// raises the central billing.balance.low event (shared-events balancealert), which
-// notifications-api turns into an email and a WhatsApp message with a Buy credits button. The
-// check, the event and the dedupe key are the shared helper's; this file only supplies the
-// numbers the ledger knows:
+// A spend through Consume that leaves a tenant at or below the low mark, or at zero, raises the
+// central billing.balance.low event (shared-events balancealert), which notifications-api turns
+// into an email and a WhatsApp message with a Buy credits button. The level, not the crossing,
+// counts: a balance that starts below the mark (a small purchase spread over four WhatsApp kinds)
+// never crosses it, and until 1 January 2027 its owner heard nothing before zero. The check, the
+// event and the dedupe key are the shared helper's; this file only supplies the numbers the ledger
+// knows:
 //
 //   - remaining is quota plus bundle for a service with a recurring allowance, the bundle
-//     otherwise (prepaid-only services such as eTIMS API tokens);
+//     otherwise (prepaid-only services such as eTIMS API tokens). WhatsApp kinds that fill each
+//     other (auto-convert) are one balance in KES (sharedWhatsAppBalance);
 //   - the low mark is billing.low_balance_threshold (default 20%) of the period's total, which
 //     is the allowance plus the bundle when the allowance was reset; a service without an
 //     allowance uses billing.low_balance_units, else the bundle wallet's own
 //     low_balance_threshold. Both keys have a platform default every tenant inherits and an
 //     optional tenant override (lowMarksFor);
-//   - "once" is per tenant, service, level and month, re-armed by any top-up (the bundle
-//     wallet's lifetime_granted is the epoch).
+//   - "once" is per tenant, service, level and month, re-armed by any top-up (lifetime_granted of
+//     the wallets that count is the epoch).
 //
 // The claim and the event are written in the spend's own transaction: the claim is a marker
 // on the spend's ledger rows and the event goes to the outbox, so a rolled-back spend raises
@@ -177,8 +180,54 @@ func (s *TokenWalletService) lowMarksFor(ctx context.Context, tx *sql.Tx, tenant
 	return marks
 }
 
+// alertBalance is what a spend leaves, as its owner sees it.
+type alertBalance struct {
+	resource, label, unit string
+	after                 float64
+	// bought is the credits ever bought for the wallets that count.
+	bought int64
+	// tags are the wallets whose ledger rows can hold an earlier claim.
+	tags []string
+}
+
+// serviceBalance is the balance of one service: its allowance plus its bundle.
+func serviceBalance(spec MeteredService, bundle, quota *walletRow, spent int64) alertBalance {
+	label := spec.Label
+	if label == "" {
+		label = spec.Code
+	}
+	return alertBalance{resource: spec.Code, label: label, unit: spec.unit(),
+		after: float64(bundle.balance + balanceOf(quota) - spent), bought: bundle.lifetime,
+		tags: []string{spec.BundleTag, nonEmpty(spec.QuotaTag, spec.BundleTag)}}
+}
+
+// sharedWhatsAppBalance is every WhatsApp kind together, in KES: with auto-convert they fill each
+// other and a send stops only when all are used up, so the owner has one balance and gets one
+// warning. The low mark in credits reads as KES here, one message at the lowest price.
+func sharedWhatsAppBalance(spec MeteredService, wallets map[string]*walletRow, quota *walletRow, fromQuota, fromBundle int64) alertBalance {
+	b := alertBalance{resource: GroupWhatsApp, label: "WhatsApp credits", unit: "KES", tags: []string{spec.BundleTag}}
+	left := map[string]int64{}
+	for tag, w := range wallets {
+		if w == nil || !IsWhatsAppCategory(tag) {
+			continue
+		}
+		left[tag] = w.balance
+		b.bought += w.lifetime
+		b.tags = append(b.tags, tag)
+	}
+	left[spec.BundleTag] -= fromBundle
+	b.after, _ = totalWhatsAppValue(left).Float64()
+	b.after += float64(balanceOf(quota) - fromQuota)
+	if quota != nil {
+		b.tags = append(b.tags, quota.tag)
+	}
+	return b
+}
+
 // periodTotal is the allowance plus the bundle recorded when the allowance was last reset
-// (SetQuota), or 0 when the service has no allowance this period.
+// (SetQuota), or 0 when the service has no allowance this period. The WhatsApp allowance belongs to
+// retired plan tiers: at zero its reset row still records one kind's leftover, which says nothing
+// about what is low.
 func periodTotal(ctx context.Context, tx *sql.Tx, quota *walletRow) (int64, error) {
 	if quota == nil {
 		return 0, nil
@@ -197,6 +246,9 @@ func periodTotal(ctx context.Context, tx *sql.Tx, quota *walletRow) (int64, erro
 	if err != nil {
 		return 0, fmt.Errorf("read period total: %w", err)
 	}
+	if target == 0 && quota.tag == whatsAppQuotaTag {
+		return 0, nil
+	}
 	var m struct {
 		PeriodTotal int64 `json:"period_total"`
 	}
@@ -207,11 +259,10 @@ func periodTotal(ctx context.Context, tx *sql.Tx, quota *walletRow) (int64, erro
 	return target, nil
 }
 
-// balanceAlertFor raises the alert for a spend from before to after remaining units, inside
-// tx. It returns the claim key to stamp on the spend's ledger rows, or "" when nothing crossed
-// or the alert was already raised this period.
-func (s *TokenWalletService) balanceAlertFor(ctx context.Context, tx *sql.Tx, req ConsumeRequest, bundle, quota *walletRow, before, after int64) (string, error) {
-	spec := req.Service
+// balanceAlertFor raises the alert for a spend that leaves b, inside tx. It returns the claim key to
+// stamp on the spend's ledger rows, or "" when the balance is above the mark or the alert was already
+// raised this period.
+func (s *TokenWalletService) balanceAlertFor(ctx context.Context, tx *sql.Tx, req ConsumeRequest, bundle, quota *walletRow, b alertBalance) (string, error) {
 	marks := s.lowMarksFor(ctx, tx, req.TenantID)
 	mark := float64(bundle.lowThreshold)
 	if marks.UnitsSet {
@@ -224,32 +275,24 @@ func (s *TokenWalletService) balanceAlertFor(ctx context.Context, tx *sql.Tx, re
 	if total > 0 {
 		mark = balancealert.LowMark(float64(total), marks.Ratio)
 	}
-	level, crossed := balancealert.Crossed(float64(before), float64(after), mark)
-	if !crossed {
+	level, low := balancealert.LevelOf(b.after, mark)
+	if !low {
 		return "", nil
 	}
-	remaining := after
-	if remaining < 0 {
-		remaining = 0
-	}
-	label := spec.Label
-	if label == "" {
-		label = spec.Code
-	}
 	a := balancealert.Alert{
-		Scope: balancealert.ScopeTenant, TenantID: req.TenantID.String(), Resource: spec.Code, ResourceLabel: label,
-		Level: level, Remaining: float64(remaining), Unit: spec.unit(), Threshold: mark,
+		Scope: balancealert.ScopeTenant, TenantID: req.TenantID.String(), Resource: b.resource, ResourceLabel: b.label,
+		Level: level, Remaining: max(b.after, 0), Unit: b.unit, Threshold: mark,
 		Period: time.Now().UTC().Format("2006-01"), BuyURL: buyCreditsURL(), OccurredAt: time.Now().UTC(),
-		Epoch: strconv.FormatInt(bundle.lifetime, 10),
+		Epoch: strconv.FormatInt(b.bought, 10),
 	}
 	key := a.DedupeKey()
 	claim := func(ctx context.Context, key string, _ time.Duration) bool {
 		var n int
 		err := tx.QueryRowContext(ctx, `
 			SELECT count(*) FROM api_token_transactions
-			WHERE tenant_id = $1 AND service_tag IN ($2, $3) AND created_at >= date_trunc('month', now())
-			  AND metadata->>'`+ledgerAlertKey+`' = $4`,
-			req.TenantID, spec.BundleTag, nonEmpty(spec.QuotaTag, spec.BundleTag), key).Scan(&n)
+			WHERE tenant_id = $1 AND service_tag = ANY(string_to_array($2::text, ',')) AND created_at >= date_trunc('month', now())
+			  AND metadata->>'`+ledgerAlertKey+`' = $3`,
+			req.TenantID, strings.Join(b.tags, ","), key).Scan(&n)
 		return err == nil && n == 0
 	}
 	sent, err := balancealert.Notify(ctx, claim, 0, a, func(ctx context.Context, evt *events.Event) error {
