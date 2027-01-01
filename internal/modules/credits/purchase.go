@@ -119,7 +119,7 @@ func (s *Service) InitiatePurchase(ctx context.Context, in PurchaseInput) (map[s
 	if err != nil {
 		return nil, err
 	}
-	if s.subs.IsExemptTenant(ctx, in.TenantID) && (!aiService(offer.Service) || s.subs.IsPlatformTenant(ctx, in.TenantID)) {
+	if s.exempt(ctx, in.TenantID, offer.Service) {
 		return nil, fmt.Errorf("tenant is exempt from subscriptions and needs no purchase")
 	}
 	if !s.Available(ctx, in.TenantID, offer.Service) {

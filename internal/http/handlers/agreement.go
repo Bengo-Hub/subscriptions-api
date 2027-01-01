@@ -33,10 +33,8 @@ func NewAgreementHandler(log *zap.Logger, svc *agreements.Service, subs *subscri
 	return &AgreementHandler{log: log.Named("agreements.handler"), svc: svc, subs: subs}
 }
 
-// signerRoles may read and accept an agreement for their own company: its admins and an owner.
-var signerRoles = append([]string{"owner"}, tenantAdminRoles...)
-
-// signerTenant is the company the signed-in person may sign for. It comes from the token alone: a
+// signerTenant is the company the signed-in person may sign for: the roles that may
+// change its plan (planManagerRoles) also read and accept its agreement. It comes from the token alone: a
 // platform owner who looks at a customer's dashboard, or a service, never signs for the customer.
 func signerTenant(r *http.Request) (uuid.UUID, *authclient.Claims, bool) {
 	claims, ok := authclient.ClaimsFromContext(r.Context())
@@ -47,7 +45,7 @@ func signerTenant(r *http.Request) (uuid.UUID, *authclient.Claims, bool) {
 	if err != nil || own == nil || *own == uuid.Nil {
 		return uuid.Nil, nil, false
 	}
-	for _, role := range signerRoles {
+	for _, role := range planManagerRoles {
 		if claims.HasRole(role) {
 			return *own, claims, true
 		}

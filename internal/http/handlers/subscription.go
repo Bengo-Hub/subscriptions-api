@@ -162,6 +162,10 @@ func (h *SubscriptionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	setTermsAcceptance(r, &in)
+	// Anybody but our own services and the platform owner gets at most the trial the plan offers.
+	if claims, ok := authclient.ClaimsFromContext(ctx); !httpware.IsPlatformOwner(ctx) && !(ok && trustedService(claims)) {
+		in.PlanTrialOnly = true
+	}
 
 	// A tenant that already has a subscription is asking for another plan: an add-on, a main plan
 	// change, or nothing new (see subscriptions.PurchaseAddOn).

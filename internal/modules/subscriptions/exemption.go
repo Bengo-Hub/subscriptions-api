@@ -22,7 +22,7 @@ var ErrExemptTenant = errors.New("tenant is exempt from subscriptions")
 // JWT-level exemption in auth-api (IsDemo / IsPlatformOwner) and the shared-auth-client
 // IsGatingExempt funnel.
 var exemptSlugs = map[string]bool{
-	platformOwnerSlug: true, // platform owner (operating tenant)
+	PlatformOwnerSlug: true, // platform owner (operating tenant)
 	demoSlug:          true, // demo sandbox — see project_demo_tenant memory
 }
 
@@ -60,8 +60,8 @@ func (s *Service) IsExemptTenant(ctx context.Context, tenantID uuid.UUID) bool {
 	return t.SubscriptionExempt || exemptSlugs[t.Slug]
 }
 
-// platformOwnerSlug is the platform owner's own tenant among exemptSlugs.
-const platformOwnerSlug = "codevertex"
+// PlatformOwnerSlug is the platform owner's own tenant among exemptSlugs.
+const PlatformOwnerSlug = "codevertex"
 
 // IsPlatformTenant reports whether the tenant is the platform owner's own tenant (not the demo
 // sandbox and not a per-tenant exemption). Paid AI work is free only for this tenant (owner,
@@ -75,7 +75,7 @@ func (s *Service) IsPlatformTenant(ctx context.Context, tenantID uuid.UUID) bool
 	if err != nil {
 		return false
 	}
-	return t.Slug == platformOwnerSlug
+	return t.Slug == PlatformOwnerSlug
 }
 
 // IsDemoTenant reports whether the tenant is the public demo sandbox (demoSlug), whose answers

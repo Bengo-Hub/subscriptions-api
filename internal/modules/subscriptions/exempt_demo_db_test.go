@@ -14,7 +14,7 @@ func TestExemptResultMarksTheDemoTenant(t *testing.T) {
 	svc, client := newSupportTestService(t)
 	ctx := context.Background()
 	demo := client.Tenant.Create().SetID(uuid.New()).SetName("Demo").SetSlug(demoSlug).SaveX(ctx)
-	owner := client.Tenant.Create().SetID(uuid.New()).SetName("Codevertex").SetSlug(platformOwnerSlug).SaveX(ctx)
+	owner := client.Tenant.Create().SetID(uuid.New()).SetName("Codevertex").SetSlug(PlatformOwnerSlug).SaveX(ctx)
 
 	d, err := svc.GetSubscriptionResult(ctx, demo.ID)
 	if err != nil {

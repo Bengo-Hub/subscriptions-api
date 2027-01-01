@@ -99,6 +99,22 @@ Polls the `outbox_events` table for `PENDING` events, publishes to NATS JetStrea
   service), but it acts for its own tenant only. Before 25 December 2026 it could read and change any
   tenant's subscription.
 - Extracts `tenant_id` from JWT claims via httpware middleware
+- Everybody a business knows carries a token of it, its cashiers, its students and the customers of
+  its online shop included. Reading the subscription is open to all of them; changing it is not. The
+  gates are in `internal/http/handlers/company_roles.go` and sit on the routes:
+
+  | Gate | Who passes | Routes |
+  |------|------------|--------|
+  | `PlanManagersOnly` | roles owner, admin, superuser, or the permission `subscriptions.subscriptions.manage` | subscribe, change plan, billing period, settings, extra usage, upgrade trial, cancel a plan change, remove an add-on, switch a product on or off |
+  | `BillingManagersOnly` | the same, and the roles finance_admin, finance_manager, accountant, or the permission `subscriptions.billing.manage` | saved card, M-Pesa standing order, coupon, automatic renewal and top-up, low-balance alerts |
+  | `ServicesOnly` | our own services | spend a prepaid API token or give it back |
+
+  The platform owner and our own services pass every gate, a business's own App key passes none. A
+  refusal is a 403 with `code: not_admin` and a sentence to show. Buying credits or tokens stays open
+  to everybody signed in: the person who asks pays on the spot.
+  `internal/http/router/router_access_test.go` calls every route that changes something as a cashier
+  and expects a refusal, so a new route needs a gate or a line with the reason why it has none.
+  Until 2 January 2027 these routes only checked that the caller belonged to the business.
 - **No local RBAC**: subscription service validates auth via auth-api JWT claims. Plan/config mutations require `IsPlatformOwner`.
 
 ---
@@ -256,13 +272,13 @@ All routes under `/api/v1` (plus health at root `/healthz` and `/readyz`):
 | GET | `/api/v1/service-charges/plans/{code}` | **No** | Get service charge plan by code |
 | **Tenant Subscription (JWT or API key required)** | | | |
 | GET | `/api/v1/subscription` | Yes | Get current tenant's subscription |
-| POST | `/api/v1/subscription` | Yes | Create subscription for current tenant, or take another plan on a running one (see [subscription-workflows.md](subscription-workflows.md) section 22) |
+| POST | `/api/v1/subscription` | Yes (admin) | Create subscription for current tenant, or take another plan on a running one (see [subscription-workflows.md](subscription-workflows.md) section 22). `trial_days` counts up to the plan's own trial unless a service asks |
 | GET | `/api/v1/subscription/plan-quotes` | Yes | Every public plan priced for the company: what taking it does, the monthly bill after it, what is due now |
-| DELETE | `/api/v1/subscription/add-ons/{product_code}` | Yes | End an add-on at the renewal |
-| PUT | `/api/v1/subscription/plan` | Yes | Change plan. A dearer plan starts now, a cheaper one at the renewal |
-| POST | `/api/v1/subscription/initiate` | Yes | Initiate payment for subscription |
+| DELETE | `/api/v1/subscription/add-ons/{product_code}` | Yes (admin) | End an add-on at the renewal |
+| PUT | `/api/v1/subscription/plan` | Yes (admin) | Change plan. A dearer plan starts now, a cheaper one at the renewal |
+| POST | `/api/v1/subscription/initiate` | Yes (admin) | Initiate payment for subscription |
 | GET | `/api/v1/subscription/settings` | Yes | Get subscription settings |
-| PUT | `/api/v1/subscription/settings` | Yes | Update subscription settings |
+| PUT | `/api/v1/subscription/settings` | Yes (admin) | Update subscription settings |
 | GET | `/api/v1/billing` | Yes | Get billing summary |
 | **Plan agreement (see [subscription-workflows.md](subscription-workflows.md) section 23)** | | | |
 | GET | `/api/v1/subscription/agreement/state` | Yes | Whether the company still has to accept, and why |

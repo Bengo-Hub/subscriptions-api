@@ -213,6 +213,15 @@ func finishTenantRow(spec billing.MeteredService, raw rawTenantRow, capKES float
 	return row
 }
 
+// exemptSlugsFor lists the tenants that use the service without credits by their slug; it matches
+// Service.exempt.
+func exemptSlugsFor(spec billing.MeteredService) string {
+	if paidPerUse(spec) {
+		return subscriptions.PlatformOwnerSlug
+	}
+	return strings.Join(subscriptions.ExemptSlugs(), ",")
+}
+
 // ListTenants returns one row per tenant that holds a wallet, an activation or overage for the
 // service. Search, status filter, paging and the total come from one SQL statement.
 func (s *Service) ListTenants(ctx context.Context, params AdminListParams) (AdminTenantPage, error) {
@@ -234,7 +243,7 @@ func (s *Service) ListTenants(ctx context.Context, params AdminListParams) (Admi
 	rows, err := db.QueryContext(ctx, adminListSQL,
 		spec.BundleTag, spec.QuotaTag, spec.ProductCode, spec.OverageMetric, monthStart(now),
 		capKES, spec.UnitPriceKES, likePattern(p.Q), p.Status, p.Limit, p.Offset,
-		strings.Join(subscriptions.ExemptSlugs(), ","),
+		exemptSlugsFor(spec), paidPerUse(spec),
 	)
 	if err != nil {
 		return AdminTenantPage{}, fmt.Errorf("list credit tenants: %w", err)
@@ -267,7 +276,8 @@ func (s *Service) ListTenants(ctx context.Context, params AdminListParams) (Admi
 
 // adminListSQL parameters: $1 bundle tag, $2 quota tag, $3 activation product code, $4 overage
 // metric, $5 month start, $6 cap KES, $7 unit price KES, $8 ILIKE pattern, $9 status filter,
-// $10 limit, $11 offset, $12 comma separated exempt slugs. An empty tag, code or metric matches
+// $10 limit, $11 offset, $12 comma separated exempt slugs, $13 a service only the platform tenant
+// uses free of charge (Service.exempt). An empty tag, code or metric matches
 // nothing, which is how services without a quota wallet or activation product fall out.
 var adminListSQL = `
 WITH scope AS (
@@ -281,7 +291,7 @@ WITH scope AS (
 ),
 cand AS (
 	SELECT t.id, t.name, t.slug,
-		(t.subscription_exempt OR t.slug = ANY(string_to_array($12::text, ','))) AS exempt
+		((t.subscription_exempt AND NOT $13::bool) OR t.slug = ANY(string_to_array($12::text, ','))) AS exempt
 	FROM tenants t
 	WHERE t.id IN (SELECT tenant_id FROM scope)
 		AND ($8::text = '' OR t.name ILIKE $8::text OR t.slug ILIKE $8::text)

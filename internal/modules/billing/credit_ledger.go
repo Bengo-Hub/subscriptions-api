@@ -348,13 +348,15 @@ func (s *TokenWalletService) Consume(ctx context.Context, req ConsumeRequest) (C
 		}
 	}
 
-	// A spend that crosses the low mark or reaches zero raises the central low-balance alert
-	// in this transaction; an unlimited tier never runs low.
+	// A spend that leaves the balance low or at zero raises the central low-balance alert in this
+	// transaction; an unlimited tier never runs low.
 	var alertKey string
 	if !req.UnlimitedQuota {
-		before := bundle.balance + balanceOf(quota)
-		after := before - fromQuota - fromBundle
-		if alertKey, err = s.balanceAlertFor(ctx, tx, req, bundle, quota, before, after); err != nil {
+		left := serviceBalance(spec, bundle, quota, fromQuota+fromBundle)
+		if autoConvert {
+			left = sharedWhatsAppBalance(spec, wallets, quota, fromQuota, fromBundle)
+		}
+		if alertKey, err = s.balanceAlertFor(ctx, tx, req, bundle, quota, left); err != nil {
 			return ConsumeResult{}, err
 		}
 	}

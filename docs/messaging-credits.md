@@ -99,8 +99,11 @@ Who may send:
 
 * Every ordinary tenant needs an active or trial subscription and the service activated. The first bundle or plan
   bought activates it.
-* Exempt tenants (the platform tenant `codevertex`, the demo tenant `codevertex-demo`, and any tenant flagged
-  subscription exempt) are never charged and never refused.
+* Only the platform tenant `codevertex` sends SMS and WhatsApp (and runs AI work) without credits. The demo tenant
+  `codevertex-demo` and tenants flagged subscription exempt keep their exemption for plans and for services that cost
+  nothing per use, but need an active subscription and credits to send, like anyone (owner, 1 January 2027: "only send
+  messages if the tenant has connected their whatsapp number and has whatsapp credits"). Before that day the demo sent
+  121 WhatsApp messages with neither. The rule is `credits.Service.exempt`.
 * Platform scope sends (one time codes, platform invoices and reminders) are never charged to a tenant.
 
 ## Ledger
@@ -244,7 +247,8 @@ Safety rules, all tested:
 * A declined card or a refusal switches the setting off, records the reason and sends the tenant admin an email and a WhatsApp
   message (`credits_auto_topup_failed`, WhatsApp template `credits_auto_topup_failed_v1_btn`). Nothing is counted as spent.
 * A Treasury server error means the outcome is unknown: it is not retried the same day, not counted, and the setting stays on.
-* Exempt tenants, suspended subscriptions and tenants with no setting are never charged.
+* Subscription exempt tenants, suspended subscriptions and tenants with no setting are never charged automatically; an
+  exempt tenant that needs credits buys them by hand.
 
 The hourly credits job runs it after the allowance refill. The units arrive through the normal `credit_purchase` payment event.
 After deploying notifications-api, run the WhatsApp template sync so the new template is submitted to Meta; until it is approved
@@ -301,8 +305,9 @@ can be dropped in a later release once the totals have been checked.
 
 Every metered service in `billing/credit_services.go` (AI credits, eTIMS API tokens, SMS, WhatsApp, and any service added later) raises the same alert, `billing.balance.low`, from the one spend path, `TokenWalletService.Consume`. notifications-api turns it into an email and a WhatsApp message with a Buy credits button for the tenant's admin.
 
-- **When.** A spend that takes the remaining units to or below the low mark, or to zero. Remaining is the allowance plus the bundle for a service with a monthly allowance, or the bundle alone for a prepaid-only service.
-- **Low mark.** `billing.low_balance_threshold` (ServiceConfig, default `0.20`) of the period's total. The total is the allowance plus the bundle, recorded on the allowance reset row (`period_total`). A service without an allowance (bought bundles, such as WhatsApp) uses `billing.low_balance_units` (default 50), else its bundle wallet's `low_balance_threshold`.
+- **When.** A spend that leaves the remaining units at or below the low mark, or at zero. Until 1 January 2027 only a spend that crossed the mark counted, so a tenant that started below it heard nothing before zero. Remaining is the allowance plus the bundle for a service with a monthly allowance, or the bundle alone for a prepaid-only service.
+- **WhatsApp is one balance (2027-01-01).** With auto-convert on, the WhatsApp kinds count together in KES (`resource` is `whatsapp`, `unit` is `KES`), because a send stops only when all of them are used up. The mark of 50 reads as KES 50, one message at the lowest price per KES. The owner gets one warning for all kinds, never one for each. With auto-convert off each kind is its own balance, as before.
+- **Low mark.** `billing.low_balance_threshold` (ServiceConfig, default `0.20`) of the period's total. The total is the allowance plus the bundle, recorded on the allowance reset row (`period_total`). A service without an allowance (bought bundles, such as WhatsApp) uses `billing.low_balance_units` (default 50), else its bundle wallet's `low_balance_threshold`. The WhatsApp allowance of the retired plan tiers counts only while it is above zero: its empty monthly reset row used to replace the 50 with 20% of one kind's leftover (Hadia's mark was 1.6, Alpha's 0).
 - **Platform default, tenant override (2026-12-03).** Both keys have a platform row (`tenant_id` NULL) that every tenant inherits and an optional tenant row that overrides it; nothing is copied to a tenant until it customises. The platform owner sets the default with `PUT /api/v1/admin/credits/settings` (`low_balance_ratio`, `low_balance_units`); a tenant sets its own with `PUT /api/v1/credits/alert-settings` or goes back to the default with `inherit=true`. The ledger resolves the marks in one indexed query per tenant, cached five minutes and dropped on change (`billing.lowMarksFor`).
 - **Once.** One alert per tenant, service, level (`low` or `empty`) and month. A top-up re-arms it. The claim is a `balance_alert` marker on the spend's ledger rows and the event is written to the outbox in the same transaction, so a rolled-back spend raises nothing.
 - **Shared logic.** The crossing check, the event shape and the dedupe key come from shared-events `balancealert` (v0.11.0), which marketflow-ai also uses for the platform owner's provider balances. The `subscription` stream binds `billing.>`.
