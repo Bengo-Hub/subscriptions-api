@@ -24,8 +24,8 @@ import (
 //
 // While a channel is off its units cannot be bought (InitiatePurchase, InitiateMixPurchase) or
 // spent (Coverage refuses with ReasonServiceUnavailable), and the tenant's snapshot says
-// available false with no bundles to buy. Exempt tenants and platform-scope sends (OTP) are not
-// affected: they write nothing to a wallet.
+// available false with no bundles to buy. The platform's own tenant and platform-scope sends (OTP)
+// are not affected: they write nothing to a wallet.
 
 // ReasonServiceUnavailable is the refusal of a channel switched off at platform level.
 const ReasonServiceUnavailable = "service_unavailable"

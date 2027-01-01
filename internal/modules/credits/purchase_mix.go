@@ -94,7 +94,7 @@ func (s *Service) InitiateMixPurchase(ctx context.Context, tenantID uuid.UUID, l
 		return nil, err
 	}
 	first := offers[0].Service
-	if s.subs.IsExemptTenant(ctx, tenantID) && (!aiService(first) || s.subs.IsPlatformTenant(ctx, tenantID)) {
+	if s.exempt(ctx, tenantID, first) {
 		return nil, fmt.Errorf("tenant is exempt from subscriptions and needs no purchase")
 	}
 	for _, o := range offers {

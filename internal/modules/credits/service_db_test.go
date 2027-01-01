@@ -249,14 +249,14 @@ func TestExpiredTierStopsOverageAndStaleQuota(t *testing.T) {
 	}
 }
 
-func TestExemptTenantAndPlatformScopeAreNeverBilled(t *testing.T) {
+func TestPlatformTenantAndPlatformScopeAreNeverBilled(t *testing.T) {
 	f := newFixture(t, map[string]any{})
-	if _, err := f.orm.Tenant.UpdateOneID(f.tenantID).SetSubscriptionExempt(true).Save(context.Background()); err != nil {
+	if _, err := f.orm.Tenant.UpdateOneID(f.tenantID).SetSlug("codevertex").Save(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	d := f.spend(t, "whatsapp", 1000, "x")
 	if !d.Allowed || !d.Exempt {
-		t.Fatalf("exempt tenant: %+v", d)
+		t.Fatalf("platform tenant: %+v", d)
 	}
 	var rows int
 	_ = f.db.QueryRow(`SELECT count(*) FROM api_token_transactions`).Scan(&rows)

@@ -99,8 +99,11 @@ Who may send:
 
 * Every ordinary tenant needs an active or trial subscription and the service activated. The first bundle or plan
   bought activates it.
-* Exempt tenants (the platform tenant `codevertex`, the demo tenant `codevertex-demo`, and any tenant flagged
-  subscription exempt) are never charged and never refused.
+* Only the platform tenant `codevertex` sends SMS and WhatsApp (and runs AI work) without credits. The demo tenant
+  `codevertex-demo` and tenants flagged subscription exempt keep their exemption for plans and for services that cost
+  nothing per use, but need an active subscription and credits to send, like anyone (owner, 1 January 2027: "only send
+  messages if the tenant has connected their whatsapp number and has whatsapp credits"). Before that day the demo sent
+  121 WhatsApp messages with neither. The rule is `credits.Service.exempt`.
 * Platform scope sends (one time codes, platform invoices and reminders) are never charged to a tenant.
 
 ## Ledger
@@ -244,7 +247,8 @@ Safety rules, all tested:
 * A declined card or a refusal switches the setting off, records the reason and sends the tenant admin an email and a WhatsApp
   message (`credits_auto_topup_failed`, WhatsApp template `credits_auto_topup_failed_v1_btn`). Nothing is counted as spent.
 * A Treasury server error means the outcome is unknown: it is not retried the same day, not counted, and the setting stays on.
-* Exempt tenants, suspended subscriptions and tenants with no setting are never charged.
+* Subscription exempt tenants, suspended subscriptions and tenants with no setting are never charged automatically; an
+  exempt tenant that needs credits buys them by hand.
 
 The hourly credits job runs it after the allowance refill. The units arrive through the normal `credit_purchase` payment event.
 After deploying notifications-api, run the WhatsApp template sync so the new template is submitted to Meta; until it is approved

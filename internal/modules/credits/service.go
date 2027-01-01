@@ -72,7 +72,7 @@ func (s *Service) Wallets() *billing.TokenWalletService { return s.wallets }
 // Coverage is a tenant's entitlement to one credit service right now.
 type Coverage struct {
 	Sub *ent.TenantSubscription
-	// Exempt tenants (demo, platform, flagged) bypass entitlement and billing entirely.
+	// Exempt spends bypass entitlement and billing entirely (Service.exempt).
 	Exempt bool
 	// Covered is true when the tenant may spend existing units.
 	Covered bool
@@ -87,17 +87,27 @@ type Coverage struct {
 	Product *ent.ProductSubscription
 }
 
-// aiService reports whether the spend is AI credits. Paid AI work is free only for the platform
-// owner's own tenant (owner, 2026-11-12); the demo sandbox and per-tenant exemptions still
-// bypass the other services' billing, but pay for AI like anyone, since the demo password is
-// public and AI work costs real money.
-func aiService(spec billing.MeteredService) bool {
-	return spec.Code == billing.ServiceAI || spec.BundleTag == billing.ServiceAI
+// paidPerUse reports whether each unit of the service costs the platform money at a provider: AI
+// work, SMS and WhatsApp messages. They are free only for the platform owner's own tenant (owner,
+// 2026-11-12 for AI; 2027-01-01 for messages: "only send messages if the tenant has whatsapp
+// credits"). The demo sandbox, whose password is public, and tenants flagged exempt keep their
+// exemption for plans and the other services, but need credits for these like anyone.
+func paidPerUse(spec billing.MeteredService) bool {
+	return spec.Code == billing.ServiceAI || spec.BundleTag == billing.ServiceAI ||
+		spec.Code == billing.ServiceSMS || spec.Group == billing.GroupWhatsApp
+}
+
+// exempt reports whether the tenant uses the service without credits and without buying any.
+func (s *Service) exempt(ctx context.Context, tenantID uuid.UUID, spec billing.MeteredService) bool {
+	if paidPerUse(spec) {
+		return s.subs.IsPlatformTenant(ctx, tenantID)
+	}
+	return s.subs.IsExemptTenant(ctx, tenantID)
 }
 
 // Coverage resolves the entitlement of tenantID to the service.
 func (s *Service) Coverage(ctx context.Context, tenantID uuid.UUID, spec billing.MeteredService) (Coverage, error) {
-	if s.subs.IsExemptTenant(ctx, tenantID) && (!aiService(spec) || s.subs.IsPlatformTenant(ctx, tenantID)) {
+	if s.exempt(ctx, tenantID, spec) {
 		return Coverage{Exempt: true, Covered: true}, nil
 	}
 	if !s.Available(ctx, tenantID, spec) {

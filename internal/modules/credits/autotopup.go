@@ -166,7 +166,7 @@ func (s *Service) SetAutoTopup(ctx context.Context, tenantID uuid.UUID, service 
 		return AutoTopup{}, fmt.Errorf("%w: %q has no bundles to auto top up", ErrAutoTopup, service)
 	}
 	if s.subs.IsExemptTenant(ctx, tenantID) {
-		return AutoTopup{}, fmt.Errorf("%w: this account is never billed for %s", ErrAutoTopup, spec.Label)
+		return AutoTopup{}, fmt.Errorf("%w: automatic top-up is not available on this account; buy %s credits by hand", ErrAutoTopup, spec.Label)
 	}
 	cov, err := s.Coverage(ctx, tenantID, spec)
 	if err != nil {
