@@ -91,6 +91,9 @@ type CreateInput struct {
 	// charges nothing. It needs no terms acceptance; none is recorded, and the terms are asked
 	// before any paid plan (every new tenant was left with no plan from 2026-06-20 to 2026-11-25).
 	SignupTrial bool `json:"-"`
+	// PlanTrialOnly is set by the handler for everybody but our own services and the platform
+	// owner: trial_days comes from the caller, so it counts up to the trial of the plan.
+	PlanTrialOnly bool `json:"-"`
 }
 
 // ChangePlanInput defines the payload for upgrading or downgrading.
@@ -603,6 +606,9 @@ func (s *Service) CreateSubscription(ctx context.Context, in CreateInput) (*Subs
 	var trialEndsAt *time.Time
 	periodEnd := ResolvePeriodEnd(now, string(cycle)) // perpetual for ONE_TIME, else +1 period
 
+	if in.PlanTrialOnly {
+		in.TrialDays = min(in.TrialDays, plan.FreeTrialDays)
+	}
 	if in.TrialDays > 0 {
 		t := now.Add(time.Duration(in.TrialDays) * 24 * time.Hour)
 		trialEndsAt = &t

@@ -208,50 +208,55 @@ func New(
 
 			// Tenant-scoped subscription management
 			r.Route("/subscription", func(r chi.Router) {
+				// Reading is open to everybody of the business, changing it to its admins.
+				manage := r.With(handlers.PlanManagersOnly)
 				r.Get("/", subscriptionHandler.Get)
-				r.Post("/", subscriptionHandler.Create)
-				r.Put("/plan", subscriptionHandler.ChangePlan)
+				manage.Post("/", subscriptionHandler.Create)
+				manage.Put("/plan", subscriptionHandler.ChangePlan)
 				// Billing period (MONTHLY/SEMI_ANNUAL/ANNUAL); 6+ months waives the setup fee.
-				r.Put("/billing-cycle", subscriptionHandler.UpdateBillingCycle)
-				r.Post("/initiate", subscriptionHandler.Initiate)
+				manage.Put("/billing-cycle", subscriptionHandler.UpdateBillingCycle)
+				manage.Post("/initiate", subscriptionHandler.Initiate)
 				r.Get("/settings", subscriptionHandler.GetSettings)
-				r.Put("/settings", subscriptionHandler.UpdateSettings)
+				manage.Put("/settings", subscriptionHandler.UpdateSettings)
 				// Type-A referral: the tenant's own shareable referral code.
 				r.Get("/referral-code", subscriptionHandler.GetReferralCode)
 				// Opt-in extra usage (overage) master switch + pending-overage view.
 				r.Get("/overage", subscriptionHandler.GetOverage)
-				r.Post("/overage/enable", subscriptionHandler.EnableOverage)
-				r.Post("/overage/disable", subscriptionHandler.DisableOverage)
+				manage.Post("/overage/enable", subscriptionHandler.EnableOverage)
+				manage.Post("/overage/disable", subscriptionHandler.DisableOverage)
 				// Upgrade trials: a higher tier for the configured days, then the upgrade on the
 				// next renewal date. DELETE ends the trial and keeps the paid plan.
 				r.Get("/setup-fee", subscriptionHandler.GetSetupFeeQuote)
 				r.Get("/upgrade-trial", subscriptionHandler.GetUpgradeTrial)
-				r.Post("/upgrade-trial", subscriptionHandler.StartUpgradeTrial)
-				r.Delete("/upgrade-trial", subscriptionHandler.EndUpgradeTrial)
+				manage.Post("/upgrade-trial", subscriptionHandler.StartUpgradeTrial)
+				manage.Delete("/upgrade-trial", subscriptionHandler.EndUpgradeTrial)
 				// Cancel a plan change waiting for the next renewal date.
-				r.Delete("/plan-change", subscriptionHandler.CancelPlanChange)
+				manage.Delete("/plan-change", subscriptionHandler.CancelPlanChange)
 				// Remove an add-on at the end of the period (same access as the plan change above;
 				// adding one is POST / with the other service's plan_code).
-				r.Delete("/add-ons/{product_code}", subscriptionHandler.RemoveAddOn)
+				manage.Delete("/add-ons/{product_code}", subscriptionHandler.RemoveAddOn)
 			})
+
+			// How the business pays: its admins and those who look after its money.
+			pays := r.With(handlers.BillingManagersOnly)
 
 			// Billing
 			if billingHandler != nil {
 				r.Get("/billing", billingHandler.GetBilling)
 				r.Get("/billing/invoice-preview", billingHandler.InvoicePreview)
-				r.Post("/subscription/payment-method/setup", billingHandler.SetupPaymentMethod)
-				r.Post("/subscription/payment-method/confirm", billingHandler.ConfirmPaymentMethod)
+				pays.Post("/subscription/payment-method/setup", billingHandler.SetupPaymentMethod)
+				pays.Post("/subscription/payment-method/confirm", billingHandler.ConfirmPaymentMethod)
 				// Pay the subscription automatically by M-Pesa standing order (Ratiba).
 				r.Get("/subscription/standing-order", billingHandler.GetStandingOrder)
 				// Terms (payee, amount, frequency, start) shown before the customer authorises.
 				r.Get("/subscription/standing-order/quote", billingHandler.GetStandingOrderQuote)
-				r.Post("/subscription/standing-order", billingHandler.RegisterStandingOrder)
-				r.Delete("/subscription/standing-order", billingHandler.CancelStandingOrder)
+				pays.Post("/subscription/standing-order", billingHandler.RegisterStandingOrder)
+				pays.Delete("/subscription/standing-order", billingHandler.CancelStandingOrder)
 			}
 
 			// Credit wallet + coupon redemption
 			if couponHandler != nil {
-				r.Post("/subscription/coupon/redeem", couponHandler.RedeemCoupon)
+				pays.Post("/subscription/coupon/redeem", couponHandler.RedeemCoupon)
 				r.Get("/billing/credits", couponHandler.GetCreditWallet)
 			}
 
@@ -275,8 +280,8 @@ func New(
 			if tokenWalletHandler != nil {
 				r.Get("/tenants/{tenant_id}/tokens/balance", tokenWalletHandler.GetBalance)
 				r.Get("/tenants/{tenant_id}/tokens/transactions", tokenWalletHandler.GetTransactions)
-				r.Post("/tenants/{tenant_id}/tokens/deduct", tokenWalletHandler.Deduct)
-				r.Post("/tenants/{tenant_id}/tokens/refund", tokenWalletHandler.Refund)
+				r.With(handlers.ServicesOnly).Post("/tenants/{tenant_id}/tokens/deduct", tokenWalletHandler.Deduct)
+				r.With(handlers.ServicesOnly).Post("/tenants/{tenant_id}/tokens/refund", tokenWalletHandler.Refund)
 				r.Post("/tenants/{tenant_id}/tokens/topup", tokenWalletHandler.InitiateTopUp)
 			}
 
@@ -285,14 +290,14 @@ func New(
 				r.Get("/credits", creditsHandler.List)
 				r.Get("/credits/referrals", creditsHandler.Referrals)
 				r.Get("/credits/alert-settings", creditsHandler.GetAlertSettings)
-				r.Put("/credits/alert-settings", creditsHandler.SetAlertSettings)
+				pays.Put("/credits/alert-settings", creditsHandler.SetAlertSettings)
 				r.Post("/credits/purchase-mix", creditsHandler.PurchaseMix)
 				r.Get("/credits/{service}/transactions", creditsHandler.Transactions)
 				r.Post("/credits/{service}/purchase", creditsHandler.Purchase)
 				r.Post("/credits/purchases/{intent_id}/confirm", creditsHandler.ConfirmPurchase)
-				r.Post("/credits/{service}/auto-renew", creditsHandler.SetAutoRenew)
+				pays.Post("/credits/{service}/auto-renew", creditsHandler.SetAutoRenew)
 				r.Get("/credits/{service}/auto-topup", creditsHandler.GetAutoTopup)
-				r.Put("/credits/{service}/auto-topup", creditsHandler.SetAutoTopup)
+				pays.Put("/credits/{service}/auto-topup", creditsHandler.SetAutoTopup)
 			}
 
 			// Offline edition: activate on a machine and refresh the signed licence.
@@ -337,10 +342,11 @@ func New(
 			// tenant admin can only ever activate/deactivate products for their own tenant.
 			if productActivationHandler != nil {
 				r.Route("/products", func(r chi.Router) {
+					manage := r.With(handlers.PlanManagersOnly)
 					r.Get("/", productActivationHandler.ListMyProducts)
 					r.Get("/{product_code}/entitlement", productActivationHandler.CheckProductEntitlement)
-					r.Post("/{product_code}/activate", productActivationHandler.ActivateMyProduct)
-					r.Post("/{product_code}/deactivate", productActivationHandler.DeactivateMyProduct)
+					manage.Post("/{product_code}/activate", productActivationHandler.ActivateMyProduct)
+					manage.Post("/{product_code}/deactivate", productActivationHandler.DeactivateMyProduct)
 				})
 			}
 

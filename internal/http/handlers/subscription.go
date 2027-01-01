@@ -162,8 +162,11 @@ func (h *SubscriptionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// A service caller (auth-api at sign-up) starting a trial charges nothing: no terms needed.
-	if claims, ok := authclient.ClaimsFromContext(ctx); ok && trustedService(claims) && in.TrialDays > 0 {
-		in.SignupTrial = true
+	// Anybody else gets at most the trial the plan offers.
+	if claims, ok := authclient.ClaimsFromContext(ctx); ok && trustedService(claims) {
+		in.SignupTrial = in.TrialDays > 0
+	} else if !httpware.IsPlatformOwner(ctx) {
+		in.PlanTrialOnly = true
 	}
 	// Stamp the accepting user from the JWT when the client didn't supply one.
 	if in.TermsAcceptedBy == uuid.Nil {
